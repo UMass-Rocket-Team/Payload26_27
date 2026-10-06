@@ -54,7 +54,3 @@ README. Packages are added as the architecture is finalized.
 - No hardcoded tuning values. Use ROS parameters loaded from YAML files in each package's `config/`.
 - Format with clang-format using the `.clang-format` in this repo.
 - Develop against simulation and bag replays, not hardware.
-
-## Team
-
-See [docs/team.md](docs/team.md).
