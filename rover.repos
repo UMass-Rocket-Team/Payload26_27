@@ -1,0 +1,3 @@
+repositories: {}
+# External packages (Point-LIO, Unitree LiDAR driver, etc.) get added here later.
+# Import them with:  vcs import src/external < rover.repos

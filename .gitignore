@@ -1,0 +1,10 @@
+build/
+install/
+log/
+src/external/
+*.mcap
+*.db3
+__pycache__/
+*.pyc
+.cache/
+compile_commands.json
