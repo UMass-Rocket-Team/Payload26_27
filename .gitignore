@@ -1,9 +1,10 @@
-build/
-install/
-log/
-src/external/
-*.mcap
-*.db3
+.DS_Store
+.vscode/
+
+Rover/build/
+Rover/install/
+Rover/log/
+
 __pycache__/
 *.pyc
 .cache/

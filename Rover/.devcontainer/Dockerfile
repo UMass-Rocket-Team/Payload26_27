@@ -17,4 +17,5 @@ RUN echo "ubuntu ALL=(root) NOPASSWD:ALL" > /etc/sudoers.d/ubuntu \
 
 USER ubuntu
 RUN echo "source /opt/ros/jazzy/setup.bash" >> /home/ubuntu/.bashrc \
- && echo 'for f in /workspaces/*/install/setup.bash; do [ -f "$f" ] && source "$f"; done' >> /home/ubuntu/.bashrc
+ # Updated to look directly for your nested ROS 2 install folder workspace path
+ && echo 'for f in /workspace/*/install/setup.bash; do [ -f "$f" ] && source "$f"; done' >> /home/ubuntu/.bashrc
