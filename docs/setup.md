@@ -107,18 +107,6 @@ ros2 run demo_nodes_cpp listener # terminal 2
 If the listener prints the talker's messages, the environment works.
 
 
-## Daily loop
-
-```
-# edit code in VS Code
-colcon build --symlink-install --packages-select <package_name>
-source install/setup.bash
-ros2 launch <package_name> <file>.launch.py
-```
-
-Ctrl+Shift+B runs a full build. New terminals source the workspace automatically once it has been
-built.
-
 
 ## Troubleshooting
 
