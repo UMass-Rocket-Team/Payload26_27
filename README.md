@@ -40,17 +40,12 @@ README. Packages are added as the architecture is finalized.
 
 ## Git rules
 
-- Never commit to `main`. Branch per task, named `yourname/short-description`.
-- Open a pull request, get one review, then squash merge.
+- Never commit to `main`. Make a new branch for each task
+- Open a pull request
 - `main` must always build. Run `colcon build` and `colcon test` before opening a PR.
-- Never commit `build/`, `install/`, `log/`, or bag files.
 - A PR that touches another workstream's package needs that owner's review.
 - Keep PRs small. One task per PR.
 
 ## Code conventions
-
 - Put logic in plain C++ classes and functions with no ROS includes, and write gtest tests for them.
 - ROS nodes are thin wrappers that connect topics, services, and parameters to that logic.
-- No hardcoded tuning values. Use ROS parameters loaded from YAML files in each package's `config/`.
-- Format with clang-format using the `.clang-format` in this repo.
-- Develop against simulation and bag replays, not hardware.
