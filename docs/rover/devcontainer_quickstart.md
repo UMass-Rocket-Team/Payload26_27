@@ -1,0 +1,92 @@
+# Everyday Dev Container commands
+
+For first-time installation, use [setup](../setup.md).
+
+## Open and return later
+
+In an **Ubuntu host terminal**:
+
+```bash
+cd ~/Payload26_27
+code .
+```
+
+Select **Ctrl+Shift+P → Dev Containers: Reopen in Container**, then open a new
+terminal. Normal reopening reuses the existing environment; no rebuild is needed.
+
+**All commands below run inside the container.** Its repository root is
+`/workspaces/Payload26_27`. Your edits are also saved in the host checkout.
+
+## Build and test ROS code
+
+**Ctrl+Shift+B** runs the build task in `Rover/` automatically. To run manually:
+
+```bash
+cd /workspaces/Payload26_27/Rover
+colcon build --symlink-install --parallel-workers 2
+source install/setup.bash
+colcon test
+colcon test-result --verbose
+```
+
+After adding or rebuilding packages, source `install/setup.bash` from `Rover/`
+or open a fresh terminal. A result of zero packages is normal until packages
+are added to `Rover/src/`.
+
+## Launch Gazebo or RViz
+
+```bash
+cd /workspaces/Payload26_27
+bash Rover/scripts/test_gazebo.sh
+# Close Gazebo, or use another terminal:
+bash Rover/scripts/test_gazebo.sh rviz
+```
+
+Stop a terminal's running program with **Ctrl+C**.
+
+## Add a dependency
+
+1. Add its package name to the `apt-get install` list in
+   `Rover/.devcontainer/Dockerfile`, keeping the trailing `\` on continued lines.
+   For example: `python3-numpy \`.
+2. If a ROS package needs it, also update that package's `package.xml`.
+3. Save, then select **Dev Containers: Rebuild Container**.
+4. From the repository root, run `bash Rover/scripts/verify_environment.sh`
+   and check the new dependency works.
+5. Commit the configuration change so teammates receive it when they rebuild.
+
+Manual package installs inside the container may disappear on rebuild. Put
+shared dependencies in the Dockerfile. To deliberately refresh package versions,
+use **Rebuild Container Without Cache**, then repeat the checks; this downloads
+packages again and can use substantial disk space. It is not needed daily.
+
+## Commit and push
+
+From the repository root inside the container:
+
+```bash
+cd /workspaces/Payload26_27
+git status
+# For a new task, create a branch first:
+git switch -c your-task-name
+# Replace the example path with the files you changed:
+git add docs/setup.md
+git diff --cached
+git commit -m "Describe your changes"
+git push -u origin HEAD
+```
+
+Stay on your current task branch if you already have one. Open a pull request
+on GitHub; do not commit directly to `main`.
+
+GitHub login is separate from commit author name/email. VS Code can reuse a
+supported host credential helper or SSH agent. If HTTPS asks for a password,
+enter your approved PAT. Never save tokens in repository files. See
+[Git troubleshooting](development_setup.md#git-login).
+
+## Finish for the day
+
+Save files, stop programs with **Ctrl+C**, and close the container window.
+Use **Dev Containers: Reopen Folder Locally** to return to the host checkout.
+Keep recordings in `Rover/bags/`; files outside the repository may be lost when
+the container is replaced.

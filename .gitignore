@@ -1,11 +1,54 @@
+# OS and editor temporary files
 .DS_Store
-.vscode/
+Thumbs.db
+*.swp
+*.swo
+*~
+**/.vscode/ipch/
+*.VC.db
+*.VC.db-shm
+*.VC.db-wal
+# Keep shared .vscode tasks, launch configurations and settings trackable.
 
-Rover/build/
-Rover/install/
-Rover/log/
-
-__pycache__/
-*.pyc
-.cache/
+# ROS / colcon outputs (including accidental builds at the repository root)
+/build/
+/install/
+/log/
+/Rover/build/
+/Rover/install/
+/Rover/log/
 compile_commands.json
+
+# Python environments, bytecode and tool caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Local workspace outputs, recordings and external source checkouts
+/Rover/artifacts/
+/Rover/bags/
+/Rover/src/external/
+*.db3
+*.db3-shm
+*.db3-wal
+*.db3-journal
+*.db3.zstd
+*.mcap
+*.mcap.zstd
+
+# Display authentication and local environment values
+/Rover/.devcontainer/.runtime/
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template

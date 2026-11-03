@@ -1,21 +1,35 @@
-FROM osrf/ros:jazzy-desktop
-
-# Packages already chosen in the architecture. Installing them now avoids a rebuild for everyone later.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential cmake git gdb clang-format sudo \
-    python3-colcon-common-extensions python3-rosdep python3-vcstool \
+# Multi-platform index: linux/amd64 and linux/arm64/v8; reviewed 2026-10-30.
+FROM ros:jazzy-ros-base-noble@sha256:8eed0a4669bbf43ee331878a4c39bd8ebddea8e3312a58b4fae8edb14526b617
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    ros-jazzy-desktop ros-jazzy-ros-gz \
     ros-jazzy-navigation2 ros-jazzy-nav2-bringup \
-    ros-jazzy-robot-localization \
+    ros-jazzy-rosbag2-storage-mcap clang-format \
     ros-jazzy-ros2-control ros-jazzy-ros2-controllers \
-    ros-jazzy-ros-gz \
-    ros-jazzy-rosbag2-storage-mcap \
-  && rm -rf /var/lib/apt/lists/*
-
-# The base image already has a user named "ubuntu" with UID 1000
-RUN echo "ubuntu ALL=(root) NOPASSWD:ALL" > /etc/sudoers.d/ubuntu \
- && chmod 0440 /etc/sudoers.d/ubuntu
-
-USER ubuntu
-RUN echo "source /opt/ros/jazzy/setup.bash" >> /home/ubuntu/.bashrc \
- # Updated to look directly for your nested ROS 2 install folder workspace path
- && echo 'for f in /workspace/*/install/setup.bash; do [ -f "$f" ] && source "$f"; done' >> /home/ubuntu/.bashrc
+    ros-jazzy-gz-ros2-control ros-jazzy-robot-localization \
+    ros-jazzy-xacro ros-jazzy-robot-state-publisher \
+    ros-jazzy-joint-state-publisher ros-jazzy-teleop-twist-keyboard \
+    ros-jazzy-tf2-ros ros-jazzy-tf2-tools ros-jazzy-demo-nodes-cpp \
+    ros-dev-tools build-essential cmake gdb git python3 python3-pip \
+    python3-venv python3-pytest bash-completion sudo \
+    libgl1-mesa-dri libglx-mesa0 mesa-utils xauth x11-utils \
+    && mkdir -p /usr/local/share/rover \
+    && dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\n' \
+       | sort > /usr/local/share/rover/dependencies.tsv \
+    && rm -rf /var/lib/apt/lists/*
+# Noble may already own UID 1000 as 'ubuntu'; reuse it rather than collide.
+RUN if getent passwd 1000 > /dev/null; then \
+      old_user=$(getent passwd 1000 | cut -d: -f1); \
+      usermod -l rover -d /home/rover -m "$old_user"; \
+      old_group=$(getent group 1000 | cut -d: -f1); \
+      groupmod -n rover "$old_group"; \
+    else groupadd --gid 1000 rover && useradd --uid 1000 --gid 1000 -m -s /bin/bash rover; fi \
+    && usermod -s /bin/bash rover \
+    && echo 'rover ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/rover \
+    && chmod 0440 /etc/sudoers.d/rover
+COPY .devcontainer/ros-env.sh /etc/rover/ros-env.sh
+RUN echo 'source /etc/rover/ros-env.sh' >> /etc/bash.bashrc
+ENV ROS_DOMAIN_ID=42 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+USER rover
+WORKDIR /workspaces/Payload26_27
+CMD ["sleep", "infinity"]

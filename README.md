@@ -11,9 +11,9 @@ Stack: ROS 2 Jazzy, Ubuntu 24.04, C++17 (Python for launch files and the ground 
 Full instructions are in [docs/setup.md](docs/setup.md). Short version:
 
 1. Install Git, VS Code with the Dev Containers extension, and Docker.
-2. Clone this repo (Windows: inside the WSL Ubuntu filesystem).
-3. Open the folder in VS Code and click **Reopen in Container**.
-4. Wait for the first build (10 to 20 minutes), then run the talker and listener test in the setup guide.
+2. Clone this repo on your Linux desktop or Ubuntu VM. See the setup guide for platform limitations.
+3. Open the **repository root** in VS Code and click **Reopen in Container**.
+4. Wait for the first build (10 to 20 minutes), then run the verification and graphics checks in the setup guide.
 
 ## Building
 
@@ -22,20 +22,20 @@ colcon build --symlink-install
 source install/setup.bash
 ```
 
-Run `colcon build` from the repo root. Ctrl+Shift+B runs the same build in VS Code.
+Run `colcon build` from `Rover/` (the container opens the whole repository). Ctrl+Shift+B runs the same build in VS Code.
 
 ## Layout
 
 | Folder | Contents |
 |---|---|
-| `.devcontainer/` | Dockerfile and devcontainer config. Edit through a PR; everyone rebuilds |
+| `.devcontainer/` | Repository-wide Dev Container entry point. Edit through a PR; everyone rebuilds |
 | `.vscode/` | Shared build tasks and C++ include paths |
-| `src/` | ROS 2 packages, one folder each |
-| `src/external/` | Third-party packages from `rover.repos` (not committed) |
+| `Rover/src/` | ROS 2 packages, one folder each |
+| `Rover/src/external/` | Third-party packages from `rover.repos` (not committed) |
 | `docs/` | Team list, setup guide, architecture notes |
-| `rover.repos` | List of external repositories to clone into `src/external/` |
+| `Rover/rover.repos` | List of external repositories to clone into `src/external/` |
 
-Each package under `src/` has one owning workstream. The owner is listed in the package's own
+Each package under `Rover/src/` has one owning workstream. The owner is listed in the package's own
 README. Packages are added as the architecture is finalized.
 
 ## Git rules

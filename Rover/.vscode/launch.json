@@ -1,0 +1,23 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "ROS: debug C++ executable",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${input:rosExecutable}",
+      "cwd": "${workspaceFolder}",
+      "MIMode": "gdb",
+      "miDebuggerPath": "/usr/bin/gdb",
+      "externalConsole": false,
+      "stopAtEntry": false
+    }
+  ],
+  "inputs": [
+    {
+      "id": "rosExecutable",
+      "type": "promptString",
+      "description": "Absolute path to the built ROS executable (install/<package>/lib/<package>/<node>)"
+    }
+  ]
+}
