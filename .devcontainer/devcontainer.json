@@ -1,0 +1,60 @@
+{
+  "name": "UMass Rocketry \u00b7 Jazzy / Harmonic",
+  "build": {
+    "dockerfile": "../Rover/.devcontainer/Dockerfile",
+    "context": "../Rover"
+  },
+  "remoteUser": "rover",
+  "containerUser": "rover",
+  "updateRemoteUserUID": true,
+  "workspaceFolder": "/workspaces/Payload26_27",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspaces/Payload26_27,type=bind",
+  "initializeCommand": [
+    "bash",
+    "${localWorkspaceFolder}/Rover/scripts/prepare_display.sh"
+  ],
+  "runArgs": [
+    "--network=host",
+    "--shm-size=512m"
+  ],
+  "mounts": [
+    "source=/tmp/.X11-unix,target=/tmp/.X11-unix,type=bind,readonly",
+    "source=${localWorkspaceFolder}/Rover/.devcontainer/.runtime,target=/run/rover-display,type=bind,readonly",
+    "source=rover-jazzy-vscode-cache,target=/home/rover/.vscode-server,type=volume"
+  ],
+  "containerEnv": {
+    "DISPLAY": "${localEnv:DISPLAY}",
+    "XAUTHORITY": "/run/rover-display/Xauthority",
+    "QT_QPA_PLATFORM": "xcb",
+    "QT_X11_NO_MITSHM": "1",
+    "LIBGL_ALWAYS_SOFTWARE": "1",
+    "ROS_DOMAIN_ID": "${localEnv:ROS_DOMAIN_ID:42}",
+    "ROS_AUTOMATIC_DISCOVERY_RANGE": "${localEnv:ROS_AUTOMATIC_DISCOVERY_RANGE:LOCALHOST}"
+  },
+  "postCreateCommand": "bash Rover/scripts/verify_environment.sh",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-vscode.cpptools",
+        "ms-python.python",
+        "ms-python.vscode-pylance",
+        "ms-vscode.cmake-tools",
+        "Ranch-Hand-Robotics.rde-ros-2",
+        "openai.chatgpt",
+        "redhat.vscode-yaml"
+      ],
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "bash",
+        "python.defaultInterpreterPath": "/usr/bin/python3",
+        "python.analysis.extraPaths": [
+          "/opt/ros/jazzy/lib/python3.12/site-packages"
+        ],
+        "C_Cpp.default.compileCommands": "${workspaceFolder}/Rover/build/compile_commands.json",
+        "cmake.configureOnOpen": false,
+        "ros.distro": "jazzy"
+      }
+    }
+  },
+  "postStartCommand": "sudo chown -R \"$(id -u):$(id -g)\" /home/rover/.vscode-server",
+  "waitFor": "postStartCommand"
+}

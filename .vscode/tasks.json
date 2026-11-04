@@ -4,16 +4,37 @@
     {
       "label": "colcon build",
       "type": "shell",
-      "command": "colcon build --symlink-install --event-handlers console_direct+ --cmake-args -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
-      "group": { "kind": "build", "isDefault": true },
-      "problemMatcher": "$gcc"
+      "command": "source /etc/rover/ros-env.sh && colcon build --symlink-install --parallel-workers 2 --event-handlers console_direct+ --cmake-args -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": "$gcc",
+      "options": {
+        "cwd": "${workspaceFolder}/Rover",
+        "shell": {
+          "executable": "/bin/bash",
+          "args": [
+            "-c"
+          ]
+        }
+      }
     },
     {
       "label": "colcon test",
       "type": "shell",
-      "command": "colcon test --event-handlers console_direct+ && colcon test-result --verbose",
+      "command": "source /etc/rover/ros-env.sh && colcon test --event-handlers console_direct+ && colcon test-result --verbose",
       "group": "test",
-      "problemMatcher": []
+      "problemMatcher": [],
+      "options": {
+        "cwd": "${workspaceFolder}/Rover",
+        "shell": {
+          "executable": "/bin/bash",
+          "args": [
+            "-c"
+          ]
+        }
+      }
     }
   ]
 }

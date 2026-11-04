@@ -1,0 +1,5 @@
+# Allowlist: no source, notes, bags, credentials or host auth enters build context.
+**
+!.devcontainer/
+!.devcontainer/Dockerfile
+!.devcontainer/ros-env.sh

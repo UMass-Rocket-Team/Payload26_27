@@ -4,11 +4,12 @@
     {
       "name": "ROS 2 Jazzy",
       "includePath": [
-        "${workspaceFolder}/src/**",
-        "${workspaceFolder}/install/**/include/**",
+        "${workspaceFolder}/Rover/src/**",
+        "${workspaceFolder}/Rover/install/**/include/**",
         "/opt/ros/jazzy/include/**"
       ],
-      "cppStandard": "c++17"
+      "cppStandard": "c++17",
+      "compileCommands": "${workspaceFolder}/Rover/build/compile_commands.json"
     }
   ]
 }
