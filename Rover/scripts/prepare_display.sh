@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # Runs on the Linux desktop host, including on every Dev Container start.
 set -euo pipefail
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+if [[ -e /.dockerenv || "${XAUTHORITY:-}" == /run/rover-display/* ]]; then
+    echo 'Run this script on the Ubuntu/WSL host, not inside the Dev Container.' >&2
+    echo 'VS Code runs it automatically when opening the container.' >&2
+    exit 1
+fi
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 command -v xauth >/dev/null || { echo 'Install host utility xauth first.' >&2; exit 1; }
 : "${DISPLAY:?Launch VS Code from the Ubuntu graphical desktop (DISPLAY is missing).}"
 [[ "$DISPLAY" =~ ^:[0-9]+(\.[0-9]+)?$ ]] || { echo "Expected a local X11/XWayland DISPLAY, got $DISPLAY" >&2; exit 1; }

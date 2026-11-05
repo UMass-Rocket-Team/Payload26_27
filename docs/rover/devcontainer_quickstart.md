@@ -47,7 +47,7 @@ Stop a terminal's running program with **Ctrl+C**.
 ## Add a dependency
 
 1. Add its package name to the `apt-get install` list in
-   `Rover/.devcontainer/Dockerfile`, keeping the trailing `\` on continued lines.
+   `.devcontainer/Dockerfile`, keeping the trailing `\` on continued lines.
    For example: `python3-numpy \`.
 2. If a ROS package needs it, also update that package's `package.xml`.
 3. Save, then select **Dev Containers: Rebuild Container**.

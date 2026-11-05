@@ -1,8 +1,8 @@
 {
   "name": "UMass Rocketry \u00b7 Jazzy / Harmonic",
   "build": {
-    "dockerfile": "../Rover/.devcontainer/Dockerfile",
-    "context": "../Rover"
+    "dockerfile": "Dockerfile",
+    "context": ".."
   },
   "remoteUser": "rover",
   "containerUser": "rover",
@@ -19,8 +19,7 @@
   ],
   "mounts": [
     "source=/tmp/.X11-unix,target=/tmp/.X11-unix,type=bind,readonly",
-    "source=${localWorkspaceFolder}/Rover/.devcontainer/.runtime,target=/run/rover-display,type=bind,readonly",
-    "source=rover-jazzy-vscode-cache,target=/home/rover/.vscode-server,type=volume"
+    "source=${localWorkspaceFolder}/.devcontainer/.runtime,target=/run/rover-display,type=bind,readonly"
   ],
   "containerEnv": {
     "DISPLAY": "${localEnv:DISPLAY}",
@@ -55,6 +54,5 @@
       }
     }
   },
-  "postStartCommand": "sudo chown -R \"$(id -u):$(id -g)\" /home/rover/.vscode-server",
-  "waitFor": "postStartCommand"
+  "waitFor": "postCreateCommand"
 }

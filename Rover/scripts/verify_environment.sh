@@ -68,5 +68,5 @@ else
     failures=$((failures + 1))
 fi
 echo "Required check failures: $failures"
-echo 'GUI validation is separate: bash scripts/test_gazebo.sh, then bash scripts/test_gazebo.sh rviz.'
+echo 'GUI validation is separate: bash Rover/scripts/test_gazebo.sh, then bash Rover/scripts/test_gazebo.sh rviz.'
 (( failures == 0 ))
