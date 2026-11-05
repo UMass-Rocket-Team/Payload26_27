@@ -8,8 +8,8 @@ This page is for understanding the files and fixing problems.
 | Path | Purpose |
 | --- | --- |
 | `.devcontainer/devcontainer.json` | Opens and mounts the entire repository; configures display access and editor extensions |
-| `Rover/.devcontainer/Dockerfile` | Installs the team's dependencies |
-| `Rover/.devcontainer/ros-env.sh` | Loads ROS Jazzy and the built Rover workspace in terminals |
+| `.devcontainer/Dockerfile` | Installs the team's dependencies |
+| `.devcontainer/ros-env.sh` | Loads ROS Jazzy and the built Rover workspace in terminals |
 | `.vscode/` | Shared build, test, and debug settings; build/test tasks use `Rover/` |
 | `Rover/src/` | ROS source packages |
 | `Rover/build/`, `Rover/install/`, `Rover/log/` | Generated build outputs, ignored by Git |
@@ -17,9 +17,10 @@ This page is for understanding the files and fixing problems.
 | `docs/` | Shared instructions, editable inside the container |
 
 The host checkout is mounted at `/workspaces/Payload26_27`. Source edits survive
-rebuilds. A separate Docker volume retains VS Code extensions; a startup hook
-sets its ownership for the non-root `rover` user. No credentials are baked into
-the image.
+rebuilds. VS Code server files live in the development user’s home directory,
+created with the correct ownership in the image. There is no custom shared
+editor-cache volume; extensions may reinstall after a rebuild. No credentials
+are baked into the image.
 
 ## Common problems
 
@@ -29,7 +30,7 @@ the image.
 | Docker unavailable | Run `docker version` in an Ubuntu host terminal and check Docker is running. |
 | Dependency missing | Update the Dockerfile, rebuild, and run the verification script. |
 | Newly built ROS package not found | From `Rover/`, run `source install/setup.bash`. |
-| VS Code cache permission error | Reopen using the current config so its ownership hook runs; do not change repository ownership. |
+| VS Code cache permission error on an older container | Save work, pull the latest configuration, then use **Rebuild Container** to apply the new mount layout. Do not change repository ownership. |
 | RViz says the `map` frame is missing | Expected when no node is publishing that frame. |
 
 ## Gazebo cannot open a window
@@ -42,8 +43,9 @@ bash Rover/scripts/prepare_display.sh
 code .
 ```
 
+This script runs on the host automatically; do not run it inside the container.
 Reopen in container. This refreshes the private display cookie after a desktop
-login change. Do not commit `Rover/.devcontainer/.runtime/` or use `xhost +`.
+login change. Do not commit `.devcontainer/.runtime/` or use `xhost +`.
 
 If the window opens but rendering fails, run `glxinfo -B` inside the container
 and check the Gazebo terminal output. The default is Mesa software rendering
@@ -90,7 +92,7 @@ dependency updates or troubleshooting, not routine startup.
 - **Source dependencies:** from `Rover/`, run `rosdep update --rosdistro jazzy`
   before resolving dependencies. It needs network access and is intentionally
   not part of startup. External repositories belong in `Rover/rover.repos` and
-  can be imported with `vcs import src/external < rover.repos`.
+  can be imported after `mkdir -p src/external`, using `vcs import src/external < rover.repos`.
 - **ROS networking:** default domain is `42`, with localhost discovery. For
   intentional LAN testing, set `ROS_DOMAIN_ID` and
   `ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET` on the host before starting VS Code and

@@ -25,7 +25,9 @@ the repository-wide change retained the same graphics configuration.
 ## Fixes and limits
 
 - The container now opens the repository root; docs and Git are no longer host-only.
-- A startup hook repairs VS Code cache-volume ownership before editor attachment.
+- The earlier startup ownership hook did not reliably prevent first-launch
+  permission failures on teammates’ machines. The cleanup removes the custom
+  cache mount and creates the editor directory as `rover` in the image.
 - `rosdep update` is explicit, so a DNS outage does not block startup checks.
 - AMD64 runtime and native macOS/Windows graphics remain untested.
 - No rover behavior or navigation has been validated, and no commits or pushes
@@ -34,3 +36,15 @@ the repository-wide change retained the same graphics configuration.
 Local logs, screenshots, and dependency manifests are in ignored
 `Rover/artifacts/`. Recheck graphics with the commands in [setup](../setup.md)
 after environment updates.
+
+## Configuration cleanup — November 5, 2026
+
+Container files, editor settings, and formatting rules now have one root-level
+location each. The old custom cache volume is no longer mounted; existing
+volumes and local files are not deleted.
+
+A fresh ARM64 container passed startup verification, ROS talker/listener,
+non-root VS Code directory creation and symlink checks, and X11 display access.
+The display script correctly refuses to run inside the container. Colcon build
+and test completed with zero packages and tests. Full VS Code UI attachment and
+interactive Gazebo controls were not repeated for this cleanup.

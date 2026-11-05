@@ -17,12 +17,13 @@ Full instructions are in [docs/setup.md](docs/setup.md). Short version:
 
 ## Building
 
-```
+```bash
+cd /workspaces/Payload26_27/Rover
 colcon build --symlink-install
 source install/setup.bash
 ```
 
-Run `colcon build` from `Rover/` (the container opens the whole repository). Ctrl+Shift+B runs the same build in VS Code.
+Run `colcon build` from `Rover/` (the container opens the whole repository). Ctrl+Shift+B builds in that directory automatically with debug symbols and a compile database.
 
 ## Layout
 
@@ -32,7 +33,7 @@ Run `colcon build` from `Rover/` (the container opens the whole repository). Ctr
 | `.vscode/` | Shared build tasks and C++ include paths |
 | `Rover/src/` | ROS 2 packages, one folder each |
 | `Rover/src/external/` | Third-party packages from `rover.repos` (not committed) |
-| `docs/` | Team list, setup guide, architecture notes |
+| `docs/` | Setup, everyday commands, troubleshooting, and validation |
 | `Rover/rover.repos` | List of external repositories to clone into `src/external/` |
 
 Each package under `Rover/src/` has one owning workstream. The owner is listed in the package's own

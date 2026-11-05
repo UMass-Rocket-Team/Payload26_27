@@ -28,7 +28,9 @@ RUN if getent passwd 1000 > /dev/null; then \
     && echo 'rover ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/rover \
     && chmod 0440 /etc/sudoers.d/rover
 COPY .devcontainer/ros-env.sh /etc/rover/ros-env.sh
-RUN echo 'source /etc/rover/ros-env.sh' >> /etc/bash.bashrc
+RUN echo 'source /etc/rover/ros-env.sh' >> /etc/bash.bashrc \
+    && mkdir -p /home/rover/.vscode-server/bin \
+    && chown -R rover:rover /home/rover/.vscode-server
 ENV ROS_DOMAIN_ID=42 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 USER rover
 WORKDIR /workspaces/Payload26_27

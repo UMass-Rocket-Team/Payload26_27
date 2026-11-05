@@ -46,6 +46,8 @@ htmlcov/
 *.mcap.zstd
 
 # Display authentication and local environment values
+/.devcontainer/.runtime/
+# Legacy local display cookies from the previous layout
 /Rover/.devcontainer/.runtime/
 .env
 .env.*
