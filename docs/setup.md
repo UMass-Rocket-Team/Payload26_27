@@ -52,5 +52,6 @@ Gazebo should show colored shapes. Try moving the camera and using Play/Pause.
 RViz should show a grid; a missing `map` frame warning is expected before rover
 nodes are running.
 
-Next: [everyday commands](rover/devcontainer_quickstart.md).
+Next: [view the rover in Gazebo with one command](rover/devcontainer_quickstart.md#view-the-rover-in-gazebo),
+or browse [everyday commands](rover/devcontainer_quickstart.md).
 For problems: [configuration and troubleshooting](rover/development_setup.md).

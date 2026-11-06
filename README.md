@@ -15,6 +15,22 @@ Full instructions are in [docs/setup.md](docs/setup.md). Short version:
 3. Open the **repository root** in VS Code and click **Reopen in Container**.
 4. Wait for the first build (10 to 20 minutes), then run the verification and graphics checks in the setup guide.
 
+## View the rover in Gazebo
+
+Inside the Dev Container, run:
+
+```bash
+bash /workspaces/Payload26_27/Rover/scripts/start_rover.sh
+```
+
+This opens a flat world and spawns the current rover model. Close earlier manual
+Gazebo sessions first. Press **Ctrl+C** to stop everything it started, then rerun
+the same command to start fresh. No build or command arguments are needed.
+
+See [simulation startup instructions](docs/rover/devcontainer_quickstart.md#view-the-rover-in-gazebo)
+for camera controls and startup behavior, and [the model guide](docs/rover/tracked_model.md)
+for dimensions and simulation limits. Driving is a separate step.
+
 ## Building
 
 ```bash

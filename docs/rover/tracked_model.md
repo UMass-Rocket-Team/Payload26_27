@@ -76,12 +76,20 @@ xacro Rover/models/test_diff_drive.xacro.urdf \
   > /tmp/tracked_rover.urdf
 ```
 
-The description does not itself launch Gazebo, spawn the rover, publish robot
-transforms, or activate controllers. Existing `Rover/scripts/test_gazebo.sh`
-opens the sample shapes world, not this robot. Bringup must run a flat world,
-`robot_state_publisher`, spawn this model at the height above, and activate
-`joint_state_broadcaster` and `diff_drive_controller` using the plugin's controller
-manager. Command publishing and complete bringup remain separate work.
+To view it, run this single command inside the development container:
+
+```bash
+bash /workspaces/Payload26_27/Rover/scripts/start_rover.sh
+```
+
+The script uses `Rover/launch/view_rover.launch.py` to open the repository's flat
+world, publish the current robot description, bridge simulation time, and spawn
+the rover at z = 0.030 m. It reads the current Xacro on every run. Press Ctrl+C
+to stop the launched processes before rerunning. Close earlier manual Gazebo
+and robot-state-publisher sessions before starting it.
+
+The script does not activate drivetrain controllers or publish movement commands.
+`Rover/scripts/test_gazebo.sh` remains a separate sample-shapes graphics check.
 
 ## Changing dimensions
 
@@ -116,5 +124,10 @@ Checked in the existing ARM64 ROS Jazzy development image using Gazebo Sim 8.15.
   stopped after command publication ceased and the timeout elapsed.
 - The settled body frame height was within 10 mm of the nominal 27.5 mm.
 
-The validation used temporary bringup and ground-truth instrumentation, not a
-committed launch file. GUI appearance and rough-terrain behavior were not tested.
+The motion validation used temporary bringup and ground-truth instrumentation.
+GUI appearance and rough-terrain behavior were not tested.
+
+The committed startup launch was also checked in headless Gazebo for two
+consecutive runs: each run created exactly one rover on the flat ground, and
+all managed processes exited on launch shutdown. The documented launch-file
+invocation and shell syntax passed. GUI rendering still needs a desktop check.
