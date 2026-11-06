@@ -1,180 +1,156 @@
 <?xml version="1.0"?>
-<robot name="diff_drive" xmlns:xacro="http://www.ros.org/wiki/xacro">
+<robot name="tracked_rover" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <!-- Meters, kilograms, radians. +X forward, +Y left, +Z up. -->
+  <xacro:arg name="namespace" default=""/>
+  <xacro:property name="config_source_path" value="${xacro.abs_filename('../config/tracked_rover_controllers.yaml')}"/>
+  <xacro:property name="working_directory" value="$(cwd)"/>
+  <xacro:arg name="controller_config" default="${config_source_path if config_source_path.startswith('/') else working_directory + '/' + config_source_path}"/>
 
-  <xacro:arg name="namespace" default="" />
+  <!-- Placeholder dimensions and masses: see docs/rover/tracked_model.md. -->
+  <xacro:property name="body_length" value="0.200"/>
+  <xacro:property name="body_width" value="0.070"/>
+  <xacro:property name="body_height" value="0.035"/>
+  <xacro:property name="body_mass" value="0.500"/>
+  <xacro:property name="track_length" value="0.240"/>
+  <xacro:property name="track_height" value="0.055"/>
+  <xacro:property name="track_width" value="0.020"/>
+  <xacro:property name="track_gap" value="0.002"/>
+  <xacro:property name="track_mass" value="0.050"/>
+  <xacro:property name="roller_mass" value="0.025"/>
+  <xacro:property name="roller_radius" value="${track_height / 2}"/>
+  <xacro:property name="roller_x" value="${(track_length - track_height) / 2}"/>
+  <xacro:property name="track_y" value="${body_width / 2 + track_gap + track_width / 2}"/>
 
-  <material name="orange">
-    <color rgba="0.8 0.4 0.0 1.0"/>
-  </material>
+  <material name="orange"><color rgba="0.8 0.4 0.0 1"/></material>
+  <material name="rubber"><color rgba="0.08 0.08 0.08 1"/></material>
+  <material name="hub"><color rgba="0.45 0.48 0.52 1"/></material>
+  <material name="marker"><color rgba="0.9 0.65 0.1 1"/></material>
 
-  <material name="black">
-    <color rgba="0 0 0 1.0"/>
-  </material>
+  <xacro:macro name="box_inertia" params="mass length width height">
+    <inertial>
+      <mass value="${mass}"/>
+      <inertia ixx="${mass * (width**2 + height**2) / 12}" ixy="0" ixz="0"
+               iyy="${mass * (length**2 + height**2) / 12}" iyz="0"
+               izz="${mass * (length**2 + width**2) / 12}"/>
+    </inertial>
+  </xacro:macro>
 
-  <material name="white">
-    <color rgba="1 1 1 1.0"/>
-  </material>
-  <!-- Base Link -->
+  <!-- Body frame at the chassis center; spawn at z=0.030 m above a flat floor. -->
+  <link name="base_link"/>
+  <joint name="chassis_joint" type="fixed">
+    <parent link="base_link"/><child link="chassis"/>
+  </joint>
   <link name="chassis">
-    <collision>
-      <origin xyz="-0.151427 -0 0.5" rpy="0 0 0"/>
-      <geometry>
-        <box size="2.01142 1 0.568726"/>
-      </geometry>
-    </collision>
-
     <visual>
-      <origin xyz="-0.151427 -0 0.5" rpy="0 0 0"/>
-      <geometry>
-        <box size="2.01142 1 0.568726"/>
-      </geometry>
+      <geometry><box size="${body_length} ${body_width} ${body_height}"/></geometry>
       <material name="orange"/>
     </visual>
-
-    <inertial>
-      <origin xyz="-0.151427 -0 0.5" rpy="0 0 0"/>
-      <mass value="1.14395"/>
-      <inertia
-        ixx="0.126164"
-        ixy="0.0"
-        ixz="0.0"
-        iyy="0.416519"
-        iyz="0.0"
-        izz="0.481014"/>
-    </inertial>
-  </link>
-
-  <joint name="left_wheel_joint" type="continuous">
-    <origin xyz="0.554283 0.625029 0.3" rpy="-1.5707 0 0"/>
-    <parent link="chassis"/>
-    <child link="left_wheel"/>
-    <axis xyz="0 0 1"/>
-    <dynamics damping="0.2"/>
-  </joint>
-
-  <!-- left wheel Link -->
-  <link name="left_wheel">
     <collision>
-      <geometry>
-        <sphere radius="0.3"/>
-      </geometry>
+      <geometry><box size="${body_length} ${body_width} ${body_height}"/></geometry>
     </collision>
-
-    <visual>
-      <geometry>
-        <sphere radius="0.3"/>
-      </geometry>
-      <material name="black"/>
-    </visual>
-
-    <inertial>
-      <mass value="2"/>
-      <inertia ixx="0.145833"
-               ixy="0.0"
-               ixz="0.0"
-               iyy="0.145833"
-               iyz="0.0"
-               izz="0.125"/>
-    </inertial>
+    <xacro:box_inertia mass="${body_mass}" length="${body_length}"
+                       width="${body_width}" height="${body_height}"/>
   </link>
+  <gazebo reference="chassis"><material>Gazebo/Orange</material></gazebo>
 
-  <joint name="right_wheel_joint" type="continuous">
-    <origin xyz="0.554283 -0.625029 0.3" rpy="-1.5707 0 0"/>
-    <parent link="chassis"/>
-    <child link="right_wheel"/>
-    <axis xyz="0 0 1"/>
-    <dynamics damping="0.2"/>
-  </joint>
-
-  <!-- right wheel Link -->
-  <link name="right_wheel">
-    <collision>
-      <geometry>
-        <sphere radius="0.3"/>
-      </geometry>
-    </collision>
-
-    <visual>
-      <geometry>
-        <sphere radius="0.3"/>
-      </geometry>
-      <material name="black"/>
-    </visual>
-
-    <inertial>
-      <mass value="2"/>
-      <inertia ixx="0.145833"
-               ixy="0.0"
-               ixz="0.0"
-               iyy="0.145833"
-               iyz="0.0"
-               izz="0.125"/>
+  <!-- Four contact rollers approximate two tracks. The front roller on each
+       side is driven; the rear is a freely rotating support roller. -->
+  <xacro:macro name="roller" params="side sign rear:=${False}">
+    <xacro:property name="suffix" value="${'_rear' if rear else ''}"/>
+    <joint name="${side}${suffix}_wheel_joint" type="continuous">
+      <parent link="chassis"/>
+      <child link="${side}${suffix}_wheel"/>
+      <origin xyz="${-roller_x if rear else roller_x} ${sign * track_y} 0"/>
+      <axis xyz="0 1 0"/>
+      <dynamics damping="0.0001" friction="0.0"/>
+    </joint>
+    <link name="${side}${suffix}_wheel">
+      <!-- Hubs and markers rotate; the black tread envelope stays put. -->
+      <visual>
+        <origin rpy="${pi / 2} 0 0"/>
+        <geometry><cylinder radius="${roller_radius * 0.7}" length="${track_width + 0.0004}"/></geometry>
+        <material name="hub"/>
+      </visual>
+      <visual>
+        <origin xyz="0 ${sign * (track_width / 2 + 0.0004)} 0"/>
+        <geometry><box size="${roller_radius * 1.2} 0.0004 0.003"/></geometry>
+        <material name="marker"/>
+      </visual>
+      <collision>
+        <origin rpy="${pi / 2} 0 0"/>
+        <geometry><cylinder radius="${roller_radius}" length="${track_width}"/></geometry>
+      </collision>
+      <!-- Solid-cylinder inertia, cylinder axis along link Y. -->
+      <inertial>
+        <mass value="${roller_mass}"/>
+        <inertia ixx="${roller_mass * (3 * roller_radius**2 + track_width**2) / 12}"
+                 ixy="0" ixz="0" iyy="${roller_mass * roller_radius**2 / 2}" iyz="0"
+                 izz="${roller_mass * (3 * roller_radius**2 + track_width**2) / 12}"/>
       </inertial>
-  </link>
+    </link>
+    <gazebo reference="${side}${suffix}_wheel">
+      <material>Gazebo/Grey</material>
+      <!-- Forward grip and reduced sideways friction permit skid steering. -->
+      <mu1>1.0</mu1><mu2>0.1</mu2><fdir1>1 0 0</fdir1>
+    </gazebo>
+  </xacro:macro>
 
-  <joint name="caster_joint" type="fixed">
-    <origin xyz="-0.957138 -0 0.2" rpy="0 0 0"/>
-    <parent link="chassis"/>
-    <child link="caster"/>
-  </joint>
-
-  <!-- caster frontal wheel Link -->
-  <link name="caster">
-    <collision>
-      <geometry>
-        <sphere radius="0.2"/>
-      </geometry>
-    </collision>
-
-    <visual>
-      <geometry>
-        <sphere radius="0.2"/>
-      </geometry>
-      <material name="white"/>
-    </visual>
-
-    <inertial>
-      <origin xyz="-0.957138 -0 0.2" rpy="0 0 0"/>
-      <mass value="0.005"/>
-      <inertia
-        ixx="0.1"
-        ixy="0.0"
-        ixz="0.0"
-        iyy="0.1"
-        iyz="0.0"
-        izz="0.1"/>
-    </inertial>
-  </link>
+  <!-- Box plus round ends gives a capsule-shaped side profile. Visual only:
+       a fixed collision belt would drag against the driven contact rollers. -->
+  <xacro:macro name="track" params="side sign">
+    <joint name="${side}_track_joint" type="fixed">
+      <parent link="chassis"/><child link="${side}_track"/>
+      <origin xyz="0 ${sign * track_y} 0"/>
+    </joint>
+    <link name="${side}_track">
+      <visual>
+        <geometry><box size="${2 * roller_x} ${track_width} ${track_height}"/></geometry>
+        <material name="rubber"/>
+      </visual>
+      <visual>
+        <origin xyz="${roller_x} 0 0" rpy="${pi / 2} 0 0"/>
+        <geometry><cylinder radius="${roller_radius}" length="${track_width}"/></geometry>
+        <material name="rubber"/>
+      </visual>
+      <visual>
+        <origin xyz="${-roller_x} 0 0" rpy="${pi / 2} 0 0"/>
+        <geometry><cylinder radius="${roller_radius}" length="${track_width}"/></geometry>
+        <material name="rubber"/>
+      </visual>
+      <!-- Approximate belt/support assembly inertia as its bounding box. -->
+      <xacro:box_inertia mass="${track_mass}" length="${track_length}"
+                         width="${track_width}" height="${track_height}"/>
+    </link>
+    <gazebo reference="${side}_track"><material>Gazebo/Black</material></gazebo>
+    <xacro:roller side="${side}" sign="${sign}"/>
+    <xacro:roller side="${side}" sign="${sign}" rear="${True}"/>
+  </xacro:macro>
+  <xacro:track side="left" sign="${1}"/>
+  <xacro:track side="right" sign="${-1}"/>
 
   <ros2_control name="GazeboSimSystem" type="system">
-    <hardware>
-      <plugin>gz_ros2_control/GazeboSimSystem</plugin>
-    </hardware>
-    <joint name="left_wheel_joint">
-      <command_interface name="velocity">
-        <param name="min">-1</param>
-        <param name="max">1</param>
-      </command_interface>
-      <state_interface name="position"/>
-      <state_interface name="velocity"/>
-    </joint>
-    <joint name="right_wheel_joint">
-      <command_interface name="velocity">
-        <param name="min">-1</param>
-        <param name="max">1</param>
-      </command_interface>
-      <state_interface name="position"/>
-      <state_interface name="velocity"/>
-    </joint>
+    <hardware><plugin>gz_ros2_control/GazeboSimSystem</plugin></hardware>
+    <xacro:macro name="side_interfaces" params="side">
+      <joint name="${side}_wheel_joint">
+        <command_interface name="velocity">
+          <param name="min">-20</param><param name="max">20</param>
+        </command_interface>
+        <state_interface name="position"/>
+        <state_interface name="velocity"/>
+      </joint>
+      <!-- Passive support rollers expose feedback, with no command interface. -->
+      <joint name="${side}_rear_wheel_joint">
+        <state_interface name="position"/>
+        <state_interface name="velocity"/>
+      </joint>
+    </xacro:macro>
+    <xacro:side_interfaces side="left"/>
+    <xacro:side_interfaces side="right"/>
   </ros2_control>
-
   <gazebo>
     <plugin filename="gz_ros2_control-system" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
-      <ros>
-        <namespace>$(arg namespace)</namespace>
-      </ros>
-      <parameters>$(find gz_ros2_control_demos)/config/diff_drive_controller.yaml</parameters>
+      <ros><namespace>$(arg namespace)</namespace></ros>
+      <parameters>$(arg controller_config)</parameters>
     </plugin>
   </gazebo>
-
 </robot>

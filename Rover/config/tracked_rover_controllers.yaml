@@ -1,0 +1,28 @@
+# Keep wheel_radius and wheel_separation in sync with the Xacro geometry.
+/**/controller_manager:
+  ros__parameters:
+    update_rate: 100
+    use_sim_time: true
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+    diff_drive_controller:
+      type: diff_drive_controller/DiffDriveController
+
+/**/diff_drive_controller:
+  ros__parameters:
+    use_sim_time: true
+    left_wheel_names: [left_wheel_joint]
+    right_wheel_names: [right_wheel_joint]
+    wheel_separation: 0.094 # 70 mm body + two 2 mm gaps + one 20 mm track width
+    wheel_radius: 0.0275
+    base_frame_id: base_link
+    odom_frame_id: odom
+    enable_odom_tf: true
+    position_feedback: true
+    open_loop: false
+    publish_rate: 50.0
+    cmd_vel_timeout: 0.5
+    linear.x.max_velocity: 0.3
+    linear.x.min_velocity: -0.3
+    angular.z.max_velocity: 1.0
+    angular.z.min_velocity: -1.0
