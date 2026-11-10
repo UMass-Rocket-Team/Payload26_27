@@ -2,11 +2,11 @@
 <robot name="tracked_rover" xmlns:xacro="http://www.ros.org/wiki/xacro">
   <!-- Meters, kilograms, radians. +X forward, +Y left, +Z up. -->
   <xacro:arg name="namespace" default=""/>
-  <xacro:property name="config_source_path" value="${xacro.abs_filename('../config/tracked_rover_controllers.yaml')}"/>
+  <xacro:property name="config_source_path" value="${xacro.abs_filename('../config/drivetrain/tracked_rover_controllers.yaml')}"/>
   <xacro:property name="working_directory" value="$(cwd)"/>
   <xacro:arg name="controller_config" default="${config_source_path if config_source_path.startswith('/') else working_directory + '/' + config_source_path}"/>
 
-  <!-- Placeholder dimensions and masses: see docs/rover/tracked_model.md. -->
+  <!-- Placeholder dimensions and masses: see docs/rover_docs/tracked_model.md. -->
   <xacro:property name="body_length" value="0.200"/>
   <xacro:property name="body_width" value="0.070"/>
   <xacro:property name="body_height" value="0.035"/>

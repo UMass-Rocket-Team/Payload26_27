@@ -51,7 +51,7 @@ properties. This model is intended for initial command/control work on a flat
 floor. Wheel odometry will differ from actual movement when rollers slip.
 
 `gz_ros2_control` handles the two commanded joints and reads the two passive joints.
-`Rover/config/tracked_rover_controllers.yaml` configures the drivetrain and joint
+`Rover/config/drivetrain/tracked_rover_controllers.yaml` configures the drivetrain and joint
 state broadcaster. It uses the actual 27.5 mm roller radius and 94 mm separation,
 instead of the old installed demo's much larger dimensions. Its body velocity
 input is `/diff_drive_controller/cmd_vel` (`geometry_msgs/msg/TwistStamped`)
@@ -82,14 +82,14 @@ To view it, run this single command inside the development container:
 bash /workspaces/Payload26_27/Rover/scripts/start_rover.sh
 ```
 
-The script uses `Rover/launch/view_rover.launch.py` to open the repository's flat
+The script uses `Rover/launch/simulation/view_rover.launch.py` to open the repository's flat
 world, publish the current robot description, bridge simulation time, and spawn
 the rover at z = 0.030 m. It reads the current Xacro on every run. Press Ctrl+C
 to stop the launched processes before rerunning. Close earlier manual Gazebo
 and robot-state-publisher sessions before starting it.
 
 The script does not activate drivetrain controllers or publish movement commands.
-`Rover/scripts/test_gazebo.sh` remains a separate sample-shapes graphics check.
+`Rover/scripts/checks/test_gazebo.sh` remains a separate sample-shapes graphics check.
 
 ## Changing dimensions
 

@@ -11,9 +11,12 @@ This page is for understanding the files and fixing problems.
 | `.devcontainer/Dockerfile` | Installs the team's dependencies |
 | `.devcontainer/ros-env.sh` | Loads ROS Jazzy and the built Rover workspace in terminals |
 | `.vscode/` | Shared build, test, and debug settings; build/test tasks use `Rover/` |
-| `Rover/src/` | ROS source packages |
+| `Rover/src/` | ROS package definitions and `cpp/` / `python/` implementation folders |
+| `Rover/launch/` | Startup launches grouped by component |
+| `Rover/config/` | Settings grouped by component |
+| `Rover/tests/` | Tests grouped by component |
 | `Rover/build/`, `Rover/install/`, `Rover/log/` | Generated build outputs, ignored by Git |
-| `Rover/scripts/` | Display preparation and environment/GUI checks |
+| `Rover/scripts/` | Startup helpers and `environment/`, `checks/`, and component subfolders |
 | `docs/` | Shared instructions, editable inside the container |
 
 The host checkout is mounted at `/workspaces/Payload26_27`. Source edits survive
@@ -39,7 +42,7 @@ From the **Ubuntu desktop host terminal**:
 
 ```bash
 cd ~/Payload26_27
-bash Rover/scripts/prepare_display.sh
+bash Rover/scripts/environment/prepare_display.sh
 code .
 ```
 

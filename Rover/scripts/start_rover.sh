@@ -23,4 +23,4 @@ export QT_QPA_PLATFORM=xcb QT_X11_NO_MITSHM=1
 export LIBGL_ALWAYS_SOFTWARE="${LIBGL_ALWAYS_SOFTWARE:-1}"
 
 rover_scripts_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-exec ros2 launch "$rover_scripts_dir/../launch/view_rover.launch.py"
+exec ros2 launch "$rover_scripts_dir/../launch/simulation/view_rover.launch.py"

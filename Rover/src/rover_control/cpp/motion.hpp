@@ -1,0 +1,103 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <optional>
+#include <stdexcept>
+
+namespace rover_control {
+struct MotionCommand {
+  double linear{0.0};
+  double angular{0.0};
+};
+
+struct Bounds {
+  double min, max;
+  void validate() const {
+    if (!std::isfinite(min) || !std::isfinite(max) || min >= 0 || max <= 0)
+      throw std::invalid_argument("bounds must be finite and min < 0 < max");
+  }
+  double clamp(double value) const { return std::clamp(value, min, max); }
+};
+
+struct Limits {
+  Bounds linear_velocity{-0.30, 0.30};
+  Bounds angular_velocity{-0.75, 0.75};
+  Bounds linear_acceleration{-0.30, 0.30};
+  Bounds angular_acceleration{-0.75, 0.75};
+  double source_timeout{0.25};
+  double publish_rate{20.0};
+  double controller_timeout{0.50};
+  void validate() const {
+    linear_velocity.validate();
+    angular_velocity.validate();
+    linear_acceleration.validate();
+    angular_acceleration.validate();
+    for (double value : {source_timeout, publish_rate, controller_timeout})
+      if (!std::isfinite(value) || value <= 0)
+        throw std::invalid_argument("rates and timeouts must be finite and positive");
+    if (1.0 / publish_rate >= controller_timeout)
+      throw std::invalid_argument("gateway period must be shorter than drivetrain timeout");
+  }
+};
+
+inline bool valid_motion(MotionCommand value, const std::array<double, 4>& unused) {
+  if (!std::isfinite(value.linear) || !std::isfinite(value.angular)) return false;
+  for (double axis : unused)
+    if (!std::isfinite(axis) || axis != 0.0) return false;
+  return true;
+}
+
+inline double approach(double previous, double target, Bounds velocity, Bounds acceleration,
+                       double dt) {
+  return velocity.clamp(previous + std::clamp(velocity.clamp(target) - previous,
+                                              acceleration.min * dt, acceleration.max * dt));
+}
+
+// All timestamps passed here are monotonic seconds, never ROS simulation time.
+class MotionLimiter {
+ public:
+  explicit MotionLimiter(Limits limits = {}) : limits_(limits) { limits_.validate(); }
+  bool receive(MotionCommand request, const std::array<double, 4>& unused, double now,
+               bool valid_header = true) {
+    if (!std::isfinite(now) || !valid_header || !valid_motion(request, unused)) {
+      invalidate();
+      return false;
+    }
+    target_ = {limits_.linear_velocity.clamp(request.linear),
+               limits_.angular_velocity.clamp(request.angular)};
+    receipt_ = now;
+    return true;
+  }
+  void invalidate() {
+    target_ = {};
+    receipt_.reset();
+  }
+  bool fresh(double now) const {
+    return receipt_ && now >= *receipt_ && now - *receipt_ < limits_.source_timeout;
+  }
+  MotionCommand tick(double now) {
+    if (!std::isfinite(now)) {
+      invalidate();
+      return output_;
+    }
+    double dt = previous_tick_ ? now - *previous_tick_ : 0.0;
+    if (dt < 0) invalidate();
+    previous_tick_ = now;
+    // Never catch up more than two nominal periods after a scheduler stall.
+    dt = std::clamp(dt, 0.0, 2.0 / limits_.publish_rate);
+    const auto target = fresh(now) ? target_ : MotionCommand{};
+    output_ = {approach(output_.linear, target.linear, limits_.linear_velocity,
+                        limits_.linear_acceleration, dt),
+               approach(output_.angular, target.angular, limits_.angular_velocity,
+                        limits_.angular_acceleration, dt)};
+    return output_;
+  }
+
+ private:
+  Limits limits_;
+  MotionCommand target_{}, output_{};
+  std::optional<double> receipt_, previous_tick_;
+};
+}  // namespace rover_control

@@ -13,7 +13,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description():
-    rover_dir = Path(__file__).resolve().parents[1]
+    rover_dir = Path(__file__).resolve().parents[2]
     description = xacro.process_file(
         str(rover_dir / "models/test_diff_drive.xacro.urdf")
     ).toxml()

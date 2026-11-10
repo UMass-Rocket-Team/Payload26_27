@@ -11,7 +11,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     ros-jazzy-joint-state-publisher ros-jazzy-teleop-twist-keyboard \
     ros-jazzy-tf2-ros ros-jazzy-tf2-tools ros-jazzy-demo-nodes-cpp \
     ros-dev-tools build-essential cmake gdb git python3 python3-pip \
-    python3-venv python3-pytest bash-completion sudo \
+    python3-venv python3-pytest python3-pygame python3-yaml bash-completion sudo \
     libgl1-mesa-dri libglx-mesa0 mesa-utils xauth x11-utils \
     && mkdir -p /usr/local/share/rover \
     && dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\n' \

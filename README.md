@@ -27,9 +27,15 @@ This opens a flat world and spawns the current rover model. Close earlier manual
 Gazebo sessions first. Press **Ctrl+C** to stop everything it started, then rerun
 the same command to start fresh. No build or command arguments are needed.
 
-See [simulation startup instructions](docs/rover/devcontainer_quickstart.md#view-the-rover-in-gazebo)
-for camera controls and startup behavior, and [the model guide](docs/rover/tracked_model.md)
+See [simulation startup instructions](docs/rover_docs/devcontainer_quickstart.md#view-the-rover-in-gazebo)
+for camera controls and startup behavior, and [the model guide](docs/rover_docs/tracked_model.md)
 for dimensions and simulation limits. Driving is a separate step.
+
+The [Command & Control MVP](Rover/src/rover_control/README.md) adds a Python
+pygame/script source and a C++ limiting gateway. After building and sourcing
+the workspace, run `ros2 launch ./launch/cnc_sim.launch.py` from `Rover/` for
+keyboard driving, or add `input_mode:=scripted`. This separate launch activates
+the existing drivetrain; the view-only command above remains unchanged.
 
 ## Building
 
@@ -47,13 +53,24 @@ Run `colcon build` from `Rover/` (the container opens the whole repository). Ctr
 |---|---|
 | `.devcontainer/` | Repository-wide Dev Container entry point. Edit through a PR; everyone rebuilds |
 | `.vscode/` | Shared build tasks and C++ include paths |
-| `Rover/src/` | ROS 2 packages, one folder each |
+| `Rover/launch/` | Launch files, grouped by component; `cnc_sim.launch.py` starts simulation and C&C |
+| `Rover/scripts/` | Startup commands and helpers under `environment/`, `checks/`, and component folders |
+| `Rover/config/` | Parameters and scripts for motion, grouped under `rover_control/` and `drivetrain/` |
+| `Rover/src/` | ROS package definitions and implementation; each package uses `cpp/` and/or `python/` |
+| `Rover/tests/` | Tests grouped by component |
+| `Rover/models/`, `Rover/worlds/` | Robot geometry and Gazebo environments |
 | `Rover/src/external/` | Third-party packages from `rover.repos` (not committed) |
 | `docs/` | Setup, everyday commands, troubleshooting, and validation |
 | `Rover/rover.repos` | List of external repositories to clone into `src/external/` |
 
 Each package under `Rover/src/` has one owning workstream. The owner is listed in the package's own
 README. Packages are added as the architecture is finalized.
+
+Launch files, helper scripts, configuration, and tests each have one workspace-level
+location. The package's `CMakeLists.txt` installs its resources from those locations.
+Keep the complete `Rover/` tree together when building; a source package folder alone
+does not include its shared resources. Generated `build/`, `install/`, `log/`, and
+`artifacts/` directories are ignored by Git.
 
 ## Git rules
 

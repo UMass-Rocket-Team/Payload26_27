@@ -16,7 +16,7 @@ fi
 export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-42}
 export ROS_AUTOMATIC_DISCOVERY_RANGE=${ROS_AUTOMATIC_DISCOVERY_RANGE:-LOCALHOST}
 set -u
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 uname -m
 cat /etc/os-release
 check 'Ubuntu 24.04' bash -c 'source /etc/os-release; [[ "$ID" == ubuntu && "$VERSION_ID" == 24.04 ]]'
@@ -68,5 +68,5 @@ else
     failures=$((failures + 1))
 fi
 echo "Required check failures: $failures"
-echo 'GUI validation is separate: bash Rover/scripts/test_gazebo.sh, then bash Rover/scripts/test_gazebo.sh rviz.'
+echo 'GUI validation is separate: bash Rover/scripts/checks/test_gazebo.sh, then bash Rover/scripts/checks/test_gazebo.sh rviz.'
 (( failures == 0 ))

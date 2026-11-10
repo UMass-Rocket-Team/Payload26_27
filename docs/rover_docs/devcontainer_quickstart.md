@@ -55,9 +55,9 @@ configuration files. Controller activation and movement are separate steps.
 
 ```bash
 cd /workspaces/Payload26_27
-bash Rover/scripts/test_gazebo.sh
+bash Rover/scripts/checks/test_gazebo.sh
 # Close Gazebo, or use another terminal:
-bash Rover/scripts/test_gazebo.sh rviz
+bash Rover/scripts/checks/test_gazebo.sh rviz
 ```
 
 Stop a terminal's running program with **Ctrl+C**.
@@ -69,7 +69,7 @@ Stop a terminal's running program with **Ctrl+C**.
    For example: `python3-numpy \`.
 2. If a ROS package needs it, also update that package's `package.xml`.
 3. Save, then select **Dev Containers: Rebuild Container**.
-4. From the repository root, run `bash Rover/scripts/verify_environment.sh`
+4. From the repository root, run `bash Rover/scripts/environment/verify_environment.sh`
    and check the new dependency works.
 5. Commit the configuration change so teammates receive it when they rebuild.
 

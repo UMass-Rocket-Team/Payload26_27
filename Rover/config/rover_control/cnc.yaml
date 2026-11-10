@@ -1,0 +1,27 @@
+# ROS parameter file, shared by both nodes. Values are SI units.
+# Parameters are startup-only. Restart both nodes after edits.
+command_source:
+  ros__parameters:
+    use_sim_time: true
+    input_mode: keyboard
+    publish_rate_hz: 20.0
+    input_timeout_sec: 0.25  # discard queued keyboard input after a GUI stall
+    body_frame: base_link
+    script_path: ""  # launch resolves the installed example unless overridden
+    linear_velocity: {min: -0.30, max: 0.30}
+    angular_velocity: {min: -0.75, max: 0.75}
+command_gateway:
+  ros__parameters:
+    use_sim_time: true
+    publish_rate_hz: 20.0
+    body_frame: base_link
+    linear_velocity: {min: -0.30, max: 0.30}
+    angular_velocity: {min: -0.75, max: 0.75}
+    linear_acceleration: {min: -0.30, max: 0.30}
+    angular_acceleration: {min: -0.75, max: 0.75}
+    source_timeout_sec: 0.25
+    # Desired setting, NOT a gateway watchdog for its own failure. The existing
+    # tracked_rover_controllers.yaml independently sets cmd_vel_timeout: 0.5.
+    controller_timeout_sec: 0.50
+    downstream_topic: /diff_drive_controller/cmd_vel
+    downstream_type: geometry_msgs/msg/TwistStamped
