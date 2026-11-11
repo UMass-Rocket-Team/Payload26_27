@@ -175,3 +175,58 @@ Checks repeated after the move:
 New session logs are in ignored `Rover/artifacts/cnc-validation/`, including
 `layout-scripted.log`, `layout-environment.log`, and `restart-final.log`.
 Live desktop keyboard interaction and GUI rendering remain manual checks.
+
+## Event logging and C&C-only persistence (2026-11-10)
+
+The gateway retains C++ motion handling and uses native `rclcpp` logging; the
+Python source uses `rclpy`. Motion equations, message interfaces, drivetrain,
+URDF, and Gazebo configuration are unchanged.
+
+Changes are in:
+
+- `Rover/src/rover_control/cpp/command_gateway.cpp`: event detection, deduplication,
+  native logging, and disabling file/rosout sinks before initialization.
+- `Rover/src/rover_control/cpp/motion.hpp`: configuration errors identify the
+  invalid velocity or acceleration bounds; control behavior is unchanged.
+- `Rover/src/rover_control/python/command_source.py`: active-source and
+  configuration-error events, plus console-only ROS initialization.
+- `Rover/src/rover_control/python/console_launch.py` and
+  `Rover/scripts/rover_control/cnc_console`: dedicated C&C-only launcher using
+  launch's null-handler hook before any launch logger is initialized.
+- `Rover/launch/rover_control/cnc_launch.py`, `Rover/launch/cnc_sim_launch.py`, and
+  `Rover/src/rover_control/CMakeLists.txt`: severity forwarding and installation.
+- `Rover/tests/rover_control/test_ros.py` and package README: regression coverage
+  and the console-only startup procedure.
+
+Events cover startup, active source, controlled stops, source timeouts, linear
+and angular clamping, invalid commands, and configuration failures. Stops and
+source timeouts log once per transition. Each invalid reason logs once until
+valid input resumes. Identical clamp warnings are suppressed; changed violations
+use a 0.01 SI-unit threshold and a one-second throttle while continuously out of
+bounds. Returning in range rearms that axis's warning.
+
+The C&C-only command is `ros2 run rover_control cnc_console`. Calling the launch
+file directly with `ros2 launch` still permits the CLI's own `launch.log`, created
+before it reads the file. Full simulation launcher/Gazebo/controller logging is
+outside the console-only scope; its launcher can capture C&C console output.
+No environment-wide logging setting is changed and no custom log file is added.
+
+The active source is selected at startup; there is no runtime source switching
+to observe. Stop events describe commanded deceleration, not measured stopping.
+A source that has never delivered a valid command does not produce a healthy-to-
+timeout transition. Invalid traffic still logs errors and cannot refresh valid
+receipt tracking. Live desktop keyboard/Gazebo rendering were not revalidated
+for this logging-only change.
+
+Validation: the isolated ROS Jazzy container build passed. The complete suite
+passed **34 individual cases** (5 C++ motion tests, 12 Python input tests, and
+17 ROS integration/configuration/persistence cases), with zero failures.
+Persistence tests ran direct executables and the installed `ros2 run` launcher,
+using an isolated HOME and an existing sentinel log. They verified no new files
+and no changes to existing file contents or modification times. Configuration
+failure tests also verified that an initially absent log directory stayed absent.
+Keyboard mode used SDL's dummy display. Severity filtering, source-mode argument
+forwarding, terminal-style process-group shutdown, event counts, timeout rearming,
+and rejection of invalid traffic were exercised. Two upstream pygame/setuptools
+`pkg_resources` deprecation warnings remain; no test failed. Build/test tooling
+produces its own reports, independently of the runtime logging policy.

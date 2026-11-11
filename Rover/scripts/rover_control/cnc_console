@@ -1,0 +1,6 @@
+#!/usr/bin/env python3
+"""Start C&C without node or launcher log files."""
+from rover_control.console_launch import main
+
+if __name__ == "__main__":
+    raise SystemExit(main())

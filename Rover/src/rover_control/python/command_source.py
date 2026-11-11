@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import signal
+import sys
 import time
 from typing import TYPE_CHECKING, Literal, cast, overload
 
@@ -43,10 +44,15 @@ class CommandSource(Node):
         self.frame = parameter("body_frame", Parameter.Type.STRING)
         script = parameter("script_path", Parameter.Type.STRING)
         self.input_timeout = parameter("input_timeout_sec", Parameter.Type.DOUBLE)
-        linear = validate_bounds(parameter("linear_velocity.min", Parameter.Type.DOUBLE),
-                                 parameter("linear_velocity.max", Parameter.Type.DOUBLE))
-        angular = validate_bounds(parameter("angular_velocity.min", Parameter.Type.DOUBLE),
-                                  parameter("angular_velocity.max", Parameter.Type.DOUBLE))
+        def bounds(name: str) -> tuple[float, float]:
+            try:
+                return validate_bounds(parameter(f"{name}.min", Parameter.Type.DOUBLE),
+                                       parameter(f"{name}.max", Parameter.Type.DOUBLE))
+            except ValueError as error:
+                raise ValueError(f"Invalid {name}: {error}") from error
+
+        linear = bounds("linear_velocity")
+        angular = bounds("angular_velocity")
         if not math.isfinite(rate) or rate <= 0 or not self.frame:
             raise ValueError("positive finite rate and nonempty body_frame required")
         if not math.isfinite(self.input_timeout) or self.input_timeout <= 1.0 / rate:
@@ -67,6 +73,8 @@ class CommandSource(Node):
         # Steady time keeps it running when Gazebo's simulation clock is paused.
         self.timer = self.create_timer(1.0 / rate, self.tick,
                                       clock=Clock(clock_type=ClockType.STEADY_TIME))
+
+        self.get_logger().info(f"Active source: {mode}")
 
     def tick(self) -> None:
         now = time.monotonic()
@@ -102,10 +110,18 @@ class CommandSource(Node):
 
 
 def main(args: list[str] | None = None) -> None:
-    rclpy.init(args=args)
+    # Set these before initialization: disabling only a node's output later can
+    # leave the external logging backend's startup file behind.
+    arguments = list(sys.argv if args is None else args)
+    arguments.extend(["--ros-args", "--disable-external-lib-logs", "--disable-rosout-logs"])
+    rclpy.init(args=arguments)
     node: CommandSource | None = None
     try:
-        node = CommandSource()
+        try:
+            node = CommandSource()
+        except Exception as error:
+            rclpy.logging.get_logger("command_source").error(f"Configuration failure: {error}")
+            raise SystemExit(1) from None
         # spin waits for ROS work and runs callbacks such as the publishing timer.
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):

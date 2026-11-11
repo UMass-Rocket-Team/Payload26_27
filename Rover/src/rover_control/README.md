@@ -70,8 +70,8 @@ display preparation and environment as that workflow.
 For an already-running rover with active controllers, start only C&C:
 
 ```bash
-ros2 launch rover_control cnc_launch.py input_mode:=keyboard
-ros2 launch rover_control cnc_launch.py input_mode:=scripted script_path:=/absolute/path/steps.yaml
+ros2 run rover_control cnc_console input_mode:=keyboard
+ros2 run rover_control cnc_console input_mode:=scripted script_path:=/absolute/path/steps.yaml
 ```
 
 Run only one of these commands at a time. To activate controllers after view-only
@@ -178,6 +178,47 @@ the downstream watchdog from expiring. Gateway loss is covered independently by
 the controller timeout, **in simulation time**: paused Gazebo cannot demonstrate
 a wall-clock watchdog. These are command limits, not proof of physical braking,
 traction, acceleration, or hardware emergency-stop performance.
+
+## Console-only event logging
+
+C++ gateway events use native `rclcpp`; Python source events use `rclpy`.
+The source reports its active mode once on startup (changing modes requires a
+restart). The gateway reports startup and each transition into a controlled stop,
+including whether zero input, invalid input, source timeout, or ROS time reset
+caused it. These are commanded stops, not confirmation of physical braking.
+
+Timeout warnings occur once after a previously valid source becomes stale, even
+if invalid messages keep arriving. Valid input rearms timeout reporting. Invalid
+commands produce one ERROR per distinct reason until valid input resumes.
+Clamping warnings include requested and limited linear/angular speeds and units.
+Identical violations are suppressed; a change of at least 0.01 SI units can be
+reported at most once per second while a violation persists. An in-range request
+rearms its axis immediately. Invalid configuration logs an ERROR and exits.
+There are no periodic status or per-command logs.
+
+Both executables disable the external ROS file sink and `/rosout` before ROS
+initialization, including when run directly. Their console output remains enabled.
+Both launch nodes use `output="screen"`. For a C&C-only run without any ROS log
+files, use the dedicated launcher against an already active drivetrain:
+
+```bash
+ros2 run rover_control cnc_console input_mode:=keyboard
+# Standard ROS severity selection, forwarded to both nodes:
+ros2 run rover_control cnc_console input_mode:=keyboard log_level:=warn
+```
+
+`ros2 launch` itself opens `launch.log` before loading a launch file. Therefore
+running `ros2 launch rover_control cnc_launch.py` directly cannot meet the
+zero-file policy. `cnc_console` installs a standard null handler through launch's
+handler-factory hook before creating its launch service. It does not redirect
+`ROS_LOG_DIR`, create a log file, or alter other applications' logging settings.
+The launch description remains available for inclusion in the full simulation.
+
+The full `cnc_sim_launch.py` still permits launcher, Gazebo, and controller logs;
+its two C&C nodes have their own file sinks disabled. The full launch can capture
+console messages in its own log. This is outside the C&C-only zero-file scope.
+For direct executables, standard `--ros-args --log-level warn` controls verbosity.
+For the full simulation, use `log_level:=warn` to control the C&C nodes only.
 
 ## Tests and runtime acceptance checks
 

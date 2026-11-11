@@ -35,7 +35,7 @@ def generate_launch_description() -> launch.LaunchDescription:
         launch_arguments={
             # Forward the user's top-level choices into the included launch.
             name: substitutions.LaunchConfiguration(name)
-            for name in ("input_mode", "script_path", "config")
+            for name in ("input_mode", "script_path", "config", "log_level")
         }.items(),
     )
 
@@ -48,6 +48,7 @@ def generate_launch_description() -> launch.LaunchDescription:
         return [cnc]
 
     return launch.LaunchDescription([
+        actions.DeclareLaunchArgument("log_level", default_value="info"),
         actions.DeclareLaunchArgument(
             "input_mode", default_value="keyboard", choices=["keyboard", "scripted"]
         ),

@@ -119,6 +119,7 @@ def test_real_scripted_source_and_final_stop(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("override", ["publish_rate_hz:=0.0", "linear_acceleration.min:=0.0",
+                                     "angular_acceleration.max:=0.0", "angular_velocity.min:=0.0",
                                      "downstream_type:=geometry_msgs/msg/Twist"])
 def test_gateway_rejects_invalid_startup_parameters(override: str) -> None:
     config = Path(__file__).resolve().parents[2] / "config/rover_control/cnc.yaml"
@@ -126,4 +127,153 @@ def test_gateway_rejects_invalid_startup_parameters(override: str) -> None:
                              "--params-file", str(config), "-p", override],
                             capture_output=True, text=True, timeout=10)
     assert result.returncode != 0
-    assert "FATAL" in result.stderr
+    assert "ERROR" in result.stderr
+    assert "Configuration failure" in result.stderr
+
+
+def test_gateway_event_logs() -> None:
+    """Repeated traffic must not repeat logs or change the existing stop behavior."""
+    root = Path(__file__).resolve().parents[2]
+    os.environ["ROS_DOMAIN_ID"] = "173"
+    rclpy.init(args=["--ros-args", "--disable-external-lib-logs", "--disable-rosout-logs"])
+    node = rclpy.create_node("logging_probe")
+    publisher = node.create_publisher(TwistStamped, "/rover/cmd_vel", 1)
+    outputs: list[TwistStamped] = []
+    node.create_subscription(TwistStamped, "/diff_drive_controller/cmd_vel", outputs.append, 100)
+    process = subprocess.Popen([os.environ["GATEWAY_EXECUTABLE"], "--ros-args",
+        "--params-file", str(root / "config/rover_control/cnc.yaml"),
+        "-p", "use_sim_time:=false"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def pump(duration: float, linear: float | None = None, angular: float = 0.0) -> None:
+        deadline = time.monotonic() + duration
+        while time.monotonic() < deadline:
+            if linear is not None:
+                message = TwistStamped()
+                message.header.frame_id = "base_link"
+                message.header.stamp = node.get_clock().now().to_msg()
+                message.twist.linear.x = linear
+                message.twist.angular.z = angular
+                publisher.publish(message)
+            rclpy.spin_once(node, timeout_sec=.01)
+            time.sleep(.03)
+
+    try:
+        deadline = time.monotonic() + 10
+        while node.count_subscribers("/rover/cmd_vel") == 0 and time.monotonic() < deadline:
+            pump(.05)
+        assert node.count_subscribers("/rover/cmd_vel") == 1
+        pump(1.2, .5, 1.0)  # same excessive request: one warning per axis
+        pump(.3, .6, 1.1)   # materially different violations after the throttle interval
+        pump(1.2, 0.0)     # first normal stop
+        assert outputs[-1].twist.linear.x == pytest.approx(0)
+        pump(.4, .2)
+        pump(1.0, 0.0)     # second normal stop
+        pump(1.2, .5, 1.0) # warning rearmed after valid in-range requests
+        pump(1.5)          # one timeout and timeout stop
+        assert outputs[-1].twist.linear.x == pytest.approx(0)
+        pump(.5, .2)
+        pump(.15, float("nan"))
+        pump(.15, 0.0, float("inf"))
+        pump(1.2, float("nan"))  # invalid traffic cannot refresh the valid receipt
+        assert outputs[-1].twist.linear.x == pytest.approx(0)
+        pump(.4, .2)       # valid recovery rearms errors and timeout
+        pump(.15, float("nan"))
+        pump(1.3)
+    finally:
+        process.send_signal(signal.SIGINT)
+        output, _ = process.communicate(timeout=10)
+        node.destroy_node()
+        rclpy.shutdown()
+    assert process.returncode == 0
+    assert output.count("C&C started") == 1
+    assert output.count("Requested linear") == 3
+    assert output.count("Requested angular") == 3
+    assert output.count("Decelerating to zero (zero command)") == 2
+    assert output.count("Decelerating to zero (source timeout)") == 1
+    assert output.count("Decelerating to zero (invalid command)") == 2
+    assert output.count("No valid commands received") == 3
+    assert output.count("Rejected command: linear velocity is not finite") == 2
+    assert output.count("Rejected command: angular velocity is not finite") == 1
+    assert "[WARN]" in output and "[ERROR]" in output and "[INFO]" in output
+
+
+@pytest.mark.parametrize("mode", ["gateway", "source", "console", "keyboard", "quiet"])
+def test_console_only_no_log_files(tmp_path: Path, mode: str) -> None:
+    """Check real processes, with both existing logs and an absent ROS_LOG_DIR."""
+    root = Path(__file__).resolve().parents[2]
+    config = str(root / "config/rover_control/cnc.yaml")
+    env = os.environ.copy()
+    env.pop("ROS_LOG_DIR", None)
+    env.pop("ROS_HOME", None)
+    env["HOME"] = str(tmp_path)
+    env["ROS_DOMAIN_ID"] = "175"
+    env["SDL_VIDEODRIVER"] = "dummy"
+    log_dir = tmp_path / ".ros/log"
+    log_dir.mkdir(parents=True)
+    sentinel = log_dir / "existing.log"
+    sentinel.write_text("must remain unchanged\n")
+    before = {p.relative_to(tmp_path): (p.read_bytes(), p.stat().st_mtime_ns)
+              for p in tmp_path.rglob("*") if p.is_file()}
+    if mode in ("console", "keyboard", "quiet"):
+        command = ["ros2", "run", "rover_control", "cnc_console",
+                   "use_sim_time:=false", f"input_mode:={'keyboard' if mode == 'keyboard' else 'scripted'}"]
+    else:
+        command = ([os.environ["GATEWAY_EXECUTABLE"]] if mode == "gateway" else
+                   [sys.executable, str(root / "scripts/rover_control/command_source")])
+        command += ["--ros-args", "--params-file", config, "-p", "use_sim_time:=false"]
+        if mode == "source":
+            command += ["-p", "input_mode:=scripted", "-p",
+                        f"script_path:={root / 'config/rover_control/example_script.yaml'}"]
+    if mode == "quiet":
+        command.append("log_level:=warn")
+    process = subprocess.Popen(command, env=env, cwd=tmp_path, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        time.sleep(3)
+        assert process.poll() is None
+    finally:
+        # A real terminal sends Ctrl+C to the whole foreground process group,
+        # including the ros2 run wrapper and its launched executable.
+        os.killpg(process.pid, signal.SIGINT)
+        try:
+            output, _ = process.communicate(timeout=15)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            raise
+    assert process.returncode == 0, output
+    if mode == "quiet":
+        assert "C&C started" not in output and "Active source:" not in output
+    elif mode != "source":
+        assert output.count("C&C started") == 1, output
+    if mode not in ("gateway", "quiet"):
+        assert output.count("Active source:") == 1, output
+        expected_mode = "keyboard" if mode == "keyboard" else "scripted"
+        assert f"Active source: {expected_mode}" in output, output
+    assert "All log files can be found below" not in output
+    after = {p.relative_to(tmp_path): (p.read_bytes(), p.stat().st_mtime_ns)
+             for p in tmp_path.rglob("*") if p.is_file()}
+    assert after == before, (output, after.keys())
+
+
+@pytest.mark.parametrize("kind,parameter", [
+    ("gateway", "linear_acceleration.min"),
+    ("gateway", "angular_acceleration.max"),
+    ("source", "linear_velocity.min"),
+    ("source", "angular_velocity.max"),
+])
+def test_configuration_errors_are_console_only(tmp_path: Path, kind: str, parameter: str) -> None:
+    root = Path(__file__).resolve().parents[2]
+    command = ([os.environ["GATEWAY_EXECUTABLE"]] if kind == "gateway" else
+               [sys.executable, str(root / "scripts/rover_control/command_source")])
+    command += ["--ros-args", "--params-file", str(root / "config/rover_control/cnc.yaml"),
+                "-p", f"{parameter}:=0.0"]
+    env = os.environ.copy()
+    env.pop("ROS_LOG_DIR", None)
+    env.pop("ROS_HOME", None)
+    env["HOME"] = str(tmp_path)
+    result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=10)
+    assert result.returncode != 0
+    assert "[ERROR]" in result.stderr and "Configuration failure" in result.stderr
+    assert parameter.split(".")[0] in result.stderr
+    assert not list(tmp_path.rglob("*"))

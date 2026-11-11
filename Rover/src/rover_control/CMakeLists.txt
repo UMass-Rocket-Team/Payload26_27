@@ -20,6 +20,7 @@ install(TARGETS command_gateway DESTINATION lib/${PROJECT_NAME})
 # The source folder is named python/, but ROS/Python imports it as rover_control.
 ament_python_install_package(${PROJECT_NAME} PACKAGE_DIR python)
 install(PROGRAMS "${ROVER_ROOT}/scripts/rover_control/command_source"
+  "${ROVER_ROOT}/scripts/rover_control/cnc_console"
   DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY "${ROVER_ROOT}/launch/rover_control/"
   DESTINATION share/${PROJECT_NAME}/launch)
@@ -35,7 +36,7 @@ if(BUILD_TESTING)
   set(CONTROL_PYTHON_PATH "${CMAKE_CURRENT_BINARY_DIR}/ament_cmake_python/${PROJECT_NAME}")
   ament_add_pytest_test(test_inputs "${CONTROL_TEST_DIR}/test_inputs.py"
     APPEND_ENV PYTHONPATH=${CONTROL_PYTHON_PATH})
-  ament_add_pytest_test(test_ros "${CONTROL_TEST_DIR}/test_ros.py" TIMEOUT 90
+  ament_add_pytest_test(test_ros "${CONTROL_TEST_DIR}/test_ros.py" TIMEOUT 150
     APPEND_ENV PYTHONPATH=${CONTROL_PYTHON_PATH}
     ENV GATEWAY_EXECUTABLE=$<TARGET_FILE:command_gateway>)
 endif()

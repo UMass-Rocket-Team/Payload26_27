@@ -5,6 +5,7 @@
 #include <cmath>
 #include <optional>
 #include <stdexcept>
+#include <string>
 
 namespace rover_control {
 // Body-frame speed request: metres/second forward and radians/second left yaw.
@@ -34,10 +35,26 @@ struct Limits {
   double publish_rate{20.0};
   double controller_timeout{0.50};
   void validate() const {
-    linear_velocity.validate();
-    angular_velocity.validate();
-    linear_acceleration.validate();
-    angular_acceleration.validate();
+    try {
+      linear_velocity.validate();
+    } catch (const std::invalid_argument& error) {
+      throw std::invalid_argument(std::string("Invalid linear_velocity: ") + error.what());
+    }
+    try {
+      angular_velocity.validate();
+    } catch (const std::invalid_argument& error) {
+      throw std::invalid_argument(std::string("Invalid angular_velocity: ") + error.what());
+    }
+    try {
+      linear_acceleration.validate();
+    } catch (const std::invalid_argument& error) {
+      throw std::invalid_argument(std::string("Invalid linear_acceleration: ") + error.what());
+    }
+    try {
+      angular_acceleration.validate();
+    } catch (const std::invalid_argument& error) {
+      throw std::invalid_argument(std::string("Invalid angular_acceleration: ") + error.what());
+    }
     for (double value : {source_timeout, publish_rate, controller_timeout})
       if (!std::isfinite(value) || value <= 0)
         throw std::invalid_argument("rates and timeouts must be finite and positive");
