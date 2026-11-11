@@ -11,7 +11,7 @@
   "workspaceMount": "source=${localWorkspaceFolder},target=/workspaces/Payload26_27,type=bind",
   "initializeCommand": [
     "bash",
-    "${localWorkspaceFolder}/Rover/scripts/prepare_display.sh"
+    "${localWorkspaceFolder}/Rover/scripts/environment/prepare_display.sh"
   ],
   "runArgs": [
     "--network=host",
@@ -30,7 +30,7 @@
     "ROS_DOMAIN_ID": "${localEnv:ROS_DOMAIN_ID:42}",
     "ROS_AUTOMATIC_DISCOVERY_RANGE": "${localEnv:ROS_AUTOMATIC_DISCOVERY_RANGE:LOCALHOST}"
   },
-  "postCreateCommand": "bash Rover/scripts/verify_environment.sh",
+  "postCreateCommand": "bash Rover/scripts/environment/verify_environment.sh",
   "customizations": {
     "vscode": {
       "extensions": [

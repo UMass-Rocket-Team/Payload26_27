@@ -1,0 +1,10 @@
+# Durations are time spent REQUESTING targets, including the gateway ramp.
+steps:
+  - {linear_mps: 0.0, angular_radps: 0.0, duration_sec: 1.0}
+  - {linear_mps: 0.3, angular_radps: 0.0, duration_sec: 3.0}
+  - {linear_mps: 0.0, angular_radps: 0.0, duration_sec: 1.5}
+  - {linear_mps: -0.3, angular_radps: 0.0, duration_sec: 3.0}
+  - {linear_mps: 0.0, angular_radps: 0.75, duration_sec: 2.5}
+  - {linear_mps: 0.0, angular_radps: -0.75, duration_sec: 3.0}
+  - {linear_mps: 0.15, angular_radps: 0.4, duration_sec: 3.0}
+# After completion, the source continues publishing zero at 20 Hz.

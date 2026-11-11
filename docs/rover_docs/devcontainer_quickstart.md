@@ -33,13 +33,31 @@ After adding or rebuilding packages, source `install/setup.bash` from `Rover/`
 or open a fresh terminal. A result of zero packages is normal until packages
 are added to `Rover/src/`.
 
-## Launch Gazebo or RViz
+## View the rover in Gazebo
+
+Close any Gazebo and robot-state-publisher processes from the previous manual
+startup, then run this single command inside the container:
+
+```bash
+bash /workspaces/Payload26_27/Rover/scripts/start_rover.sh
+```
+
+It opens a flat world, expands the current rover model, publishes its robot
+description, bridges simulation time, and spawns the rover. No build is needed.
+Select `tracked_rover` in Gazebo's Entity Tree and use **Move To** to focus on it.
+Physics starts automatically. Press **Ctrl+C** in the startup terminal to stop
+all processes it launched; then run the same command again to start fresh.
+
+This command has no arguments. Each run reads the current model and controller
+configuration files. Controller activation and movement are separate steps.
+
+## Gazebo graphics check or RViz
 
 ```bash
 cd /workspaces/Payload26_27
-bash Rover/scripts/test_gazebo.sh
+bash Rover/scripts/checks/test_gazebo.sh
 # Close Gazebo, or use another terminal:
-bash Rover/scripts/test_gazebo.sh rviz
+bash Rover/scripts/checks/test_gazebo.sh rviz
 ```
 
 Stop a terminal's running program with **Ctrl+C**.
@@ -51,7 +69,7 @@ Stop a terminal's running program with **Ctrl+C**.
    For example: `python3-numpy \`.
 2. If a ROS package needs it, also update that package's `package.xml`.
 3. Save, then select **Dev Containers: Rebuild Container**.
-4. From the repository root, run `bash Rover/scripts/verify_environment.sh`
+4. From the repository root, run `bash Rover/scripts/environment/verify_environment.sh`
    and check the new dependency works.
 5. Commit the configuration change so teammates receive it when they rebuild.
 
