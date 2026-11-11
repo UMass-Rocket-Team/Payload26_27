@@ -25,7 +25,7 @@ Paths below are relative to `Rover/`, the workspace root:
 | --- | --- |
 | `src/rover_control/cpp/` | C++ gateway and ROS-independent motion limiter |
 | `src/rover_control/python/` | Python source node and input strategies; imported as `rover_control` |
-| `launch/cnc_sim.launch.py` | Complete simulation and C&C startup |
+| `launch/cnc_sim_launch.py` | Complete simulation and C&C startup |
 | `launch/rover_control/` | C&C-only launch |
 | `launch/simulation/` | View-only Gazebo launch |
 | `scripts/rover_control/` | Executable entry point for the source node |
@@ -35,7 +35,7 @@ Paths below are relative to `Rover/`, the workspace root:
 
 Build from `Rover/`. CMake registers `python/` as the `rover_control` Python
 module and installs the shared launch/config files into the ROS package.
-Installed commands such as `ros2 launch rover_control cnc.launch.py` retain
+Installed commands such as `ros2 launch rover_control cnc_launch.py` retain
 their names. Tests use the registered module from the build directory.
 
 ## Build and run
@@ -56,12 +56,12 @@ Close earlier simulation sessions. From `Rover/`, launch the complete simulation
 and C&C (this activates motion controllers):
 
 ```bash
-ros2 launch ./launch/cnc_sim.launch.py
+ros2 launch ./launch/cnc_sim_launch.py
 # Or select the scripted source:
-ros2 launch ./launch/cnc_sim.launch.py input_mode:=scripted
+ros2 launch ./launch/cnc_sim_launch.py input_mode:=scripted
 ```
 
-The new launch includes the existing `view_rover.launch.py`, waits for the
+The new launch includes the existing `view_rover_launch.py`, waits for the
 controller manager, activates the joint-state broadcaster and drivetrain, then
 starts C&C only after successful activation. Ctrl+C stops the launch. The existing
 `scripts/start_rover.sh` and view-only workflow remain unchanged. Use the same
@@ -70,8 +70,8 @@ display preparation and environment as that workflow.
 For an already-running rover with active controllers, start only C&C:
 
 ```bash
-ros2 launch rover_control cnc.launch.py input_mode:=keyboard
-ros2 launch rover_control cnc.launch.py input_mode:=scripted script_path:=/absolute/path/steps.yaml
+ros2 launch rover_control cnc_launch.py input_mode:=keyboard
+ros2 launch rover_control cnc_launch.py input_mode:=scripted script_path:=/absolute/path/steps.yaml
 ```
 
 Run only one of these commands at a time. To activate controllers after view-only

@@ -7,6 +7,7 @@
 #include <stdexcept>
 
 namespace rover_control {
+// Body-frame speed request: metres/second forward and radians/second left yaw.
 struct MotionCommand {
   double linear{0.0};
   double angular{0.0};
@@ -21,6 +22,9 @@ struct Bounds {
   double clamp(double value) const { return std::clamp(value, min, max); }
 };
 
+// these limits are fallback values
+// real values will replace these by what's set in the yaml file
+// change the yaml file to change rover limits
 struct Limits {
   Bounds linear_velocity{-0.30, 0.30};
   Bounds angular_velocity{-0.75, 0.75};
@@ -51,10 +55,13 @@ inline bool valid_motion(MotionCommand value, const std::array<double, 4>& unuse
 
 inline double approach(double previous, double target, Bounds velocity, Bounds acceleration,
                        double dt) {
+  // Clamp the target speed, then limit how much the previous command can change
+  // during dt seconds. Signed acceleration bounds handle speeding up and braking.
   return velocity.clamp(previous + std::clamp(velocity.clamp(target) - previous,
                                               acceleration.min * dt, acceleration.max * dt));
 }
 
+// Retains the last commanded output, not a measurement of the rover's speed.
 // All timestamps passed here are monotonic seconds, never ROS simulation time.
 class MotionLimiter {
  public:
@@ -71,6 +78,7 @@ class MotionLimiter {
     return true;
   }
   void invalidate() {
+    // Forget the target without abruptly clearing output_; tick() ramps it down.
     target_ = {};
     receipt_.reset();
   }
@@ -87,6 +95,8 @@ class MotionLimiter {
     previous_tick_ = now;
     // Never catch up more than two nominal periods after a scheduler stall.
     dt = std::clamp(dt, 0.0, 2.0 / limits_.publish_rate);
+    // An expired request changes the target to zero; output still follows the
+    // same acceleration limits, so a timeout starts a gradual stop.
     const auto target = fresh(now) ? target_ : MotionCommand{};
     output_ = {approach(output_.linear, target.linear, limits_.linear_velocity,
                         limits_.linear_acceleration, dt),
@@ -98,6 +108,7 @@ class MotionLimiter {
  private:
   Limits limits_;
   MotionCommand target_{}, output_{};
+  // optional means a timestamp may be absent, e.g. before the first request/tick.
   std::optional<double> receipt_, previous_tick_;
 };
 }  // namespace rover_control

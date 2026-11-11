@@ -200,7 +200,7 @@ rover_ws/src/
       cnc.yaml                        # ROS parameters and documented limits
       example_script.yaml
     launch/
-      cnc.launch.py                   # source mode and C&C bringup
+      cnc_launch.py                   # source mode and C&C bringup
     test/
       test_motion_limiter.py
       test_command_sources.py

@@ -4,9 +4,9 @@
 
 - `Rover/` is the colcon workspace; `src/` initially had no packages, manifests,
   C&C logic, or tests. No `rover_description` or `rover_sim` packages were added.
-- Existing `view_rover.launch.py` expands the source Xacro, runs Gazebo, publishes
+- Existing `view_rover_launch.py` expands the source Xacro, runs Gazebo, publishes
   robot state, bridges `/clock`, and spawns the rover. It does not activate the
-  drivetrain. The new `cnc_sim.launch.py` includes it unchanged and activates
+  drivetrain. The new `cnc_sim_launch.py` includes it unchanged and activates
   controllers before starting C&C.
 - The current model is a small tracked visual approximation with two driven
   front rollers and two passive rear rollers. The handoff's four-wheel project
@@ -76,7 +76,7 @@ sufficient DDS discovery time; failed probes were not counted as passing checks.
 
 ## Gazebo measurements
 
-The actual new `cnc_sim.launch.py` was run headlessly by placing a temporary
+The actual new `cnc_sim_launch.py` was run headlessly by placing a temporary
 `gz` wrapper ahead of PATH that adds `-s` to `gz sim`. This bypassed only GUI
 rendering, without editing the existing simulation launch or model. Scripted
 bringup successfully activated both controllers and ran the supplied maneuver.

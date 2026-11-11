@@ -3,6 +3,7 @@
 from .inputs import KeyboardInput, MotionCommand
 
 
+# Handles window/key events; KeyboardInput owns the mapping from keys to speeds.
 class KeyboardWindow:
     def __init__(self, strategy: KeyboardInput) -> None:
         import pygame
@@ -20,6 +21,8 @@ class KeyboardWindow:
 
     def target(self) -> MotionCommand:
         pg = self.pg
+        # Drain events collected since the last update. Requiring a new key-down
+        # after focus returns prevents an old held key from restarting motion.
         for event in pg.event.get():
             if event.type == pg.QUIT:
                 self.closed = True
@@ -41,6 +44,7 @@ class KeyboardWindow:
             if not pressed[code]:
                 self.strategy.key(name, False)
         command = MotionCommand() if self.closed else self.strategy.target()
+        # Display the requested speeds; actual output is limited by the gateway.
         self.screen.fill((25, 30, 35))
         lines = ["Hold W/S: forward/reverse; A/D: left/right",
                  "Opposite keys cancel. Focus loss requests stop.",

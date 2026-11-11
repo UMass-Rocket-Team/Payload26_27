@@ -1,6 +1,6 @@
 # Small tracked rover model
 
-`Rover/models/test_diff_drive.xacro.urdf` describes a simplified tracked rover.
+`Rover/models/test_diff_drive_xacro.urdf` describes a simplified tracked rover.
 It replaces the previous two-sphere-and-caster demonstration. The filename is
 retained for existing references. This is the current working geometry; the
 roadmap's four independent wheel interfaces describe the earlier concept.
@@ -62,7 +62,7 @@ without a namespace. The controller timeout is 0.5 seconds.
 In the ROS Jazzy development container, from the repository root:
 
 ```bash
-xacro Rover/models/test_diff_drive.xacro.urdf > /tmp/tracked_rover.urdf
+xacro Rover/models/test_diff_drive_xacro.urdf > /tmp/tracked_rover.urdf
 gz sdf -p /tmp/tracked_rover.urdf > /tmp/tracked_rover.sdf
 ```
 
@@ -71,7 +71,7 @@ moving the generated model to another machine, supply a path accessible inside
 that Gazebo environment:
 
 ```bash
-xacro Rover/models/test_diff_drive.xacro.urdf \
+xacro Rover/models/test_diff_drive_xacro.urdf \
   controller_config:=/absolute/path/to/tracked_rover_controllers.yaml \
   > /tmp/tracked_rover.urdf
 ```
@@ -82,7 +82,7 @@ To view it, run this single command inside the development container:
 bash /workspaces/Payload26_27/Rover/scripts/start_rover.sh
 ```
 
-The script uses `Rover/launch/simulation/view_rover.launch.py` to open the repository's flat
+The script uses `Rover/launch/simulation/view_rover_launch.py` to open the repository's flat
 world, publish the current robot description, bridge simulation time, and spawn
 the rover at z = 0.030 m. It reads the current Xacro on every run. Press Ctrl+C
 to stop the launched processes before rerunning. Close earlier manual Gazebo

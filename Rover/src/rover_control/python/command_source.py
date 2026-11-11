@@ -17,13 +17,17 @@ from .inputs import KeyboardInput, MotionCommand, ScriptedInput, validate_bounds
 
 
 if TYPE_CHECKING:
+    # Editors need this type, but scripted mode should not load the window code.
     from .keyboard_window import KeyboardWindow
 
 
+# ROS wrapper: choose one input strategy, then publish its requests on a timer.
 class CommandSource(Node):
     def __init__(self) -> None:
         super().__init__("command_source")
 
+        # These overloads tell the editor which type each parameter returns.
+        # Only the implementation below them executes at runtime.
         @overload
         def parameter(name: str, kind: Literal[Parameter.Type.STRING]) -> str: ...
 
@@ -55,9 +59,12 @@ class CommandSource(Node):
             self.script = ScriptedInput.from_file(script)
         else:
             raise ValueError("input_mode must be keyboard or scripted")
+        # A topic is a named message channel. The gateway subscribes to this one.
         self.publisher = self.create_publisher(TwistStamped, "/rover/cmd_vel", 1)
         self.first = True
         self.last_tick: float | None = None
+        # The timer keeps refreshing requests even while the target is constant.
+        # Steady time keeps it running when Gazebo's simulation clock is paused.
         self.timer = self.create_timer(1.0 / rate, self.tick,
                                       clock=Clock(clock_type=ClockType.STEADY_TIME))
 
@@ -79,6 +86,8 @@ class CommandSource(Node):
         if self.first or stamp.nanoseconds <= 0:
             target = MotionCommand()
         self.first = False
+        # TwistStamped carries a velocity request plus its timestamp and frame.
+        # These speeds are relative to the rover body: x is forward, z is yaw.
         msg = TwistStamped()
         msg.header.stamp = stamp.to_msg()
         msg.header.frame_id = self.frame
@@ -97,6 +106,7 @@ def main(args: list[str] | None = None) -> None:
     node: CommandSource | None = None
     try:
         node = CommandSource()
+        # spin waits for ROS work and runs callbacks such as the publishing timer.
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass

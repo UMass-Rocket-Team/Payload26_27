@@ -17,6 +17,7 @@ target_include_directories(command_gateway PRIVATE cpp)
 target_compile_options(command_gateway PRIVATE -Wall -Wextra -Wpedantic)
 ament_target_dependencies(command_gateway rclcpp geometry_msgs rcl_interfaces)
 install(TARGETS command_gateway DESTINATION lib/${PROJECT_NAME})
+# The source folder is named python/, but ROS/Python imports it as rover_control.
 ament_python_install_package(${PROJECT_NAME} PACKAGE_DIR python)
 install(PROGRAMS "${ROVER_ROOT}/scripts/rover_control/command_source"
   DESTINATION lib/${PROJECT_NAME})

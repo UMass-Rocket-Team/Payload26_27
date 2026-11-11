@@ -258,7 +258,7 @@ rover_ws/src/
 │   └── urdf/rover.urdf.xacro
 └── rover_sim/
     ├── worlds/flat_world.sdf
-    └── launch/simulation.launch.py
+    └── launch/simulation_launch.py
 ```
 
 Add required ROS package manifests, installs and resource files when implementing. Prefer configuration and established ROS2 packages over writing replacement infrastructure.

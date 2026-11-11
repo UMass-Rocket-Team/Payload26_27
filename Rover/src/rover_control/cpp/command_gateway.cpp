@@ -7,6 +7,8 @@
 #include "motion.hpp"
 
 namespace rover_control {
+// ROS wrapper around MotionLimiter: receive requests, then publish limited
+// commands at a fixed rate through the existing drivetrain's interface.
 class CommandGateway : public rclcpp::Node {
  public:
   CommandGateway() : Node("command_gateway") {
@@ -31,9 +33,12 @@ class CommandGateway : public rclcpp::Node {
       throw std::invalid_argument(
           "nonempty frame, distinct output topic, and TwistStamped adapter required");
     limiter_ = std::make_unique<MotionLimiter>(limits);
+    // Keep only the newest pending message to avoid a backlog of old commands.
     publisher_ = create_publisher<geometry_msgs::msg::TwistStamped>(topic, rclcpp::QoS(1));
     subscription_ = create_subscription<geometry_msgs::msg::TwistStamped>(
         "/rover/cmd_vel", rclcpp::QoS(1),
+        // This callback runs for each request. It updates the target; the timer
+        // below independently decides what command to send to the drivetrain.
         [this](geometry_msgs::msg::TwistStamped::ConstSharedPtr msg) {
           const auto& t = msg->twist;
           const auto ros_now = get_clock()->now();
@@ -56,6 +61,7 @@ class CommandGateway : public rclcpp::Node {
         });
     if (std::string(publisher_->get_topic_name()) == subscription_->get_topic_name())
       throw std::invalid_argument("request and output topics must remain distinct after remapping");
+    // This timer keeps running if source messages stop, allowing a timeout ramp.
     timer_ = create_wall_timer(std::chrono::duration<double>(1.0 / limits.publish_rate),
                                [this]() { tick(); });
     RCLCPP_INFO(get_logger(),
@@ -77,6 +83,8 @@ class CommandGateway : public rclcpp::Node {
   void tick() {
     const double steady_now = steady_seconds();
     const auto ros_now = get_clock()->now();
+    // A simulation reset can rewind ROS time. Discard any request from the old
+    // timeline; the limiter still measures elapsed time with the steady clock.
     if (last_ros_time_ && ros_now.nanoseconds() < *last_ros_time_) limiter_->invalidate();
     last_ros_time_ = ros_now.nanoseconds();
     const bool fresh = limiter_->fresh(steady_now);
@@ -85,6 +93,7 @@ class CommandGateway : public rclcpp::Node {
                   fresh ? "Source fresh" : "Source timeout/invalid: ramping to zero");
       was_fresh_ = fresh;
     }
+    // Publish every cycle, including while slowing down after source loss.
     const auto output = limiter_->tick(steady_now);
     geometry_msgs::msg::TwistStamped msg;
     msg.header.stamp = ros_now;

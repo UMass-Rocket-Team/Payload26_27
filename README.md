@@ -33,7 +33,7 @@ for dimensions and simulation limits. Driving is a separate step.
 
 The [Command & Control MVP](Rover/src/rover_control/README.md) adds a Python
 pygame/script source and a C++ limiting gateway. After building and sourcing
-the workspace, run `ros2 launch ./launch/cnc_sim.launch.py` from `Rover/` for
+the workspace, run `ros2 launch ./launch/cnc_sim_launch.py` from `Rover/` for
 keyboard driving, or add `input_mode:=scripted`. This separate launch activates
 the existing drivetrain; the view-only command above remains unchanged.
 
@@ -53,7 +53,7 @@ Run `colcon build` from `Rover/` (the container opens the whole repository). Ctr
 |---|---|
 | `.devcontainer/` | Repository-wide Dev Container entry point. Edit through a PR; everyone rebuilds |
 | `.vscode/` | Shared build tasks and C++ include paths |
-| `Rover/launch/` | Launch files, grouped by component; `cnc_sim.launch.py` starts simulation and C&C |
+| `Rover/launch/` | Launch files, grouped by component; `cnc_sim_launch.py` starts simulation and C&C |
 | `Rover/scripts/` | Startup commands and helpers under `environment/`, `checks/`, and component folders |
 | `Rover/config/` | Parameters and scripts for motion, grouped under `rover_control/` and `drivetrain/` |
 | `Rover/src/` | ROS package definitions and implementation; each package uses `cpp/` and/or `python/` |
