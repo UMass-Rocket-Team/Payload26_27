@@ -10,6 +10,7 @@
        Enabling without those mappings fails instead of creating invalid geometry. -->
   <xacro:arg name="lidar_enabled" default="false"/>
   <xacro:include filename="sensors/lidar_mount.xacro"/>
+  <xacro:include filename="sensors/lidar_sensor.xacro"/>
 
   <!-- Placeholder dimensions and masses: see docs/rover_docs/tracked_model.md. -->
   <xacro:property name="body_length" value="0.200"/>
@@ -147,6 +148,18 @@
       housing_radius="${float('$(arg lidar_housing_radius_m)')}"
       housing_height="${float('$(arg lidar_housing_height_m)')}"
       housing_mass="${float('$(arg lidar_housing_mass_kg)')}"
+    />
+    <xacro:lidar_sensor
+      horizontal_samples="${int('$(arg lidar_scan_horizontal_samples)')}"
+      horizontal_min="${float('$(arg lidar_scan_horizontal_min_rad)')}"
+      horizontal_max="${float('$(arg lidar_scan_horizontal_max_rad)')}"
+      vertical_samples="${int('$(arg lidar_scan_vertical_samples)')}"
+      vertical_min="${float('$(arg lidar_scan_vertical_min_rad)')}"
+      vertical_max="${float('$(arg lidar_scan_vertical_max_rad)')}"
+      range_min="${float('$(arg lidar_scan_range_min_m)')}"
+      range_max="${float('$(arg lidar_scan_range_max_m)')}"
+      update_rate="${float('$(arg lidar_scan_update_rate_hz)')}"
+      noise_stddev="${float('$(arg lidar_scan_noise_stddev_m)')}"
     />
   </xacro:if>
 

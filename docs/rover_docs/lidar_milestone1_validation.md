@@ -417,3 +417,122 @@ mappings; mount dimensions have no hidden numeric defaults.
 Local evidence and session instrumentation: `Rover/artifacts/lidar-m1-mount/`.
 The user review checkpoint is the mount preview above. Sensor settings and
 acquisition integration are the next component, after this review.
+
+## Acquisition preparation — November 18, 2026 (historical checkpoint)
+
+Work resumed on `feature/lidar-integration` from mount commit `f67921d`.
+At that checkpoint, the following pieces were implemented but not yet wired
+into the launch. The next section records their subsequent integration:
+
+- `models/sensors/lidar_sensor.xacro`: parameterized `gpu_lidar` attached to
+  `lidar_link`, with scan values supplied by its caller and optional Gaussian
+  noise. There are no numeric scan defaults in this macro.
+- `config/sensors/lidar_bridge.yaml`: one-way native `/lidar/scan/points`
+  PointCloudPacked to ROS `/lidar/points` PointCloud2, sensor-data QoS and queue
+  depth 5; no frame rewriting or processing.
+- `launch/simulation/lidar_world.py`: writes a caller-owned temporary world with
+  exactly one Ogre2 Sensors system, preserving the original flat-world file.
+- `tests/sensors/test_lidar_acquisition.py`: bridge-contract, world-preservation,
+  and parameter/noise propagation checks. Together with mount tests,
+  `python3 -m pytest Rover/tests/sensors -q` reports **19 passed**.
+
+At that checkpoint, production scan defaults awaited user confirmation: proposed horizontal
+360°, vertical −45° to +45°, 180 × 11 samples, 11 Hz requested rate, 0.05–20 m
+range, and disabled noise. These values have not been added to `lidar.yaml`.
+The sensor/bridge are not started by the existing launch, and no new live
+point-cloud acceptance result is claimed. Launch integration and runtime checks
+will form the next commit checkpoint after the scan settings are agreed.
+
+
+## Component 4C — mounted acquisition, November 18, 2026
+
+The user approved the proposed scan defaults. `config/sensors/lidar.yaml` now
+supplies 180 × 11 samples, horizontal ±π, vertical ±π/4, 0.05–20 m range,
+11 Hz requested rate, and no noise. This is a conventional grid simulation,
+not a reproduction of the Unitree L1 scan pattern. The range remains provisional
+until the physical PM/RM variant is identified.
+
+Enabling LiDAR now adds the sensor to the mounted model, generates a temporary
+world with the Ogre2 Sensors system, and starts the official one-way bridge.
+The GUI keeps the existing renderer; only the enabled sensor server selects
+Ogre2. The checked-in world remains unchanged, and launch removes its temporary
+world when Gazebo exits. Default `enabled: false` retains the sensor-free model.
+
+The one-shot `scripts/checks/check_lidar.py` subscriber waits for a cloud with
+finite XYZ, valid layout, `lidar_link`, and a timestamp consistent with the
+simulation clock. It then exits; it never processes or republishes data. Failure
+to become ready within 60 wall seconds stops launch. This deadline is a startup
+check, not a performance target. Unexpected bridge exit also stops launch.
+
+### Review commands
+
+Run in the devcontainer, from the repository root:
+
+```bash
+source /etc/rover/ros-env.sh
+ros2 launch Rover/launch/simulation/view_rover_launch.py lidar_enabled:=true
+```
+
+Wait for `LiDAR ready: /lidar/points`. In another sourced terminal:
+
+```bash
+ros2 topic info /lidar/points --verbose --no-daemon --spin-time 3
+ros2 run tf2_ros tf2_echo base_link lidar_link
+```
+
+Stop the view launch with Ctrl+C before testing scripted driving:
+
+```bash
+ros2 launch Rover/launch/cnc_sim_launch.py input_mode:=scripted lidar_enabled:=true
+```
+
+Expected behavior: forward/reverse motion and turns, then zero commands and
+stopped wheels, with clouds continuing throughout. Ctrl+C stops the simulation.
+For a manual RViz check, run `rviz2 --ros-args -p use_sim_time:=true`, set Fixed
+Frame to `base_link`, and add RobotModel, TF, and PointCloud2 `/lidar/points`.
+Set the cloud display Reliability to Best Effort and Durability to Volatile.
+Use `/robot_description` for RobotModel, with Transient Local durability.
+Human visual confirmation is still pending.
+
+### Results at this commit checkpoint
+
+- **PASS:** 29 sensor pytest checks, including YAML scan propagation, invalid
+  scan rejection, enabled/disabled model preservation, world preservation,
+  bridge configuration, and malformed/all-invalid cloud readiness rejection.
+- **PASS:** integrated Xacro expands; `gz sdf -p` followed by `gz sdf -k` reports
+  `Valid.`. The converter warns about the custom `gz_frame_id` extension but
+  preserves it; the actual ROS frame is confirmed below.
+- **PASS:** mounted scripted C&C produced 371 observed clouds, each 180 × 11,
+  63,360 bytes, point stride 32 and row stride 5,760. Frame was `lidar_link`;
+  fields were x/y/z/intensity FLOAT32 and ring UINT16. Finite returns ranged
+  from 900 to 970 per cloud; invalid returns remain present.
+- **PASS:** approved static transforms were present. Both controllers were
+  active, requests and outputs reached ±0.30 m/s and ±0.75 rad/s, and the last
+  20 observed requests/outputs were zero. Final wheel speeds were below
+  `1.2e-17` rad/s. Launch and all child processes exited cleanly.
+- **MEASURED:** C&C cloud rate was 9.374 Hz wall time / 11.111 Hz simulation
+  time; observed clock RTF was 0.835. These include GUI and observer overhead
+  and are a smoke measurement, not the final controlled performance comparison.
+- **INITIAL PROBE FAILED:** the first daemon-backed QoS CLI call returned unknown
+  topic despite successful cloud reception and a daemon-free topic list showing
+  `/lidar/points`. Its failure is preserved in `cnc-qos.txt`.
+
+- **PASS on daemon-free retry:** view-only launch exposed exactly one
+  `/lidar/points` publisher with Best Effort / Volatile QoS. CLI history/depth
+  remained UNKNOWN; depth 5 is configuration evidence, not graph confirmation.
+  The observer received 233 clouds, with 900 finite returns each, at 9.234 Hz
+  wall time / 11.112 Hz simulation time, observed RTF 0.821.
+- **FAIL, shutdown remains unresolved:** view-only acquisition ran successfully,
+  but its LiDAR bridge exited with code -6 during Ctrl+C shutdown. The other
+  processes exited cleanly. The launch parent returned zero despite this child
+  failure; parent exit status alone is insufficient acceptance evidence. This
+  reproduces the prior bridge-abort category; its cause is not established.
+
+Evidence: `Rover/artifacts/lidar-m1-acquisition/` (ignored local artifacts).
+Shutdown reliability is the next component before full milestone acceptance.
+
+Still pending for full Milestone 1 acceptance: mounted native/ROS byte-and-stamp
+comparison with two consumers, controlled CPU/RSS/RTF comparison, live changed-YAML
+propagation, repeated lifecycle/failure checks, default-launch runtime regression,
+and human RViz/keyboard review. This component is a commit checkpoint, not a claim
+that all milestone acceptance criteria are complete.

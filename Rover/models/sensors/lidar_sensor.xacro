@@ -1,0 +1,34 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <!-- All scan values must be supplied by the central configuration. -->
+  <xacro:macro name="lidar_sensor" params="horizontal_samples horizontal_min horizontal_max vertical_samples vertical_min vertical_max range_min range_max update_rate noise_stddev">
+    <gazebo reference="lidar_link">
+      <sensor name="lidar" type="gpu_lidar">
+        <always_on>true</always_on>
+        <update_rate>${update_rate}</update_rate>
+        <topic>/lidar/scan</topic>
+        <gz_frame_id>lidar_link</gz_frame_id>
+        <lidar>
+          <scan>
+            <horizontal>
+              <samples>${horizontal_samples}</samples>
+              <resolution>1</resolution>
+              <min_angle>${horizontal_min}</min_angle>
+              <max_angle>${horizontal_max}</max_angle>
+            </horizontal>
+            <vertical>
+              <samples>${vertical_samples}</samples>
+              <resolution>1</resolution>
+              <min_angle>${vertical_min}</min_angle>
+              <max_angle>${vertical_max}</max_angle>
+            </vertical>
+          </scan>
+          <range><min>${range_min}</min><max>${range_max}</max></range>
+          <xacro:if value="${noise_stddev > 0}">
+            <noise type="gaussian"><mean>0</mean><stddev>${noise_stddev}</stddev></noise>
+          </xacro:if>
+        </lidar>
+      </sensor>
+    </gazebo>
+  </xacro:macro>
+</robot>
