@@ -536,3 +536,96 @@ comparison with two consumers, controlled CPU/RSS/RTF comparison, live changed-Y
 propagation, repeated lifecycle/failure checks, default-launch runtime regression,
 and human RViz/keyboard review. This component is a commit checkpoint, not a claim
 that all milestone acceptance criteria are complete.
+
+## Lifecycle investigation — November 18, 2026
+
+Acquisition commit `e818070` is now the baseline. The installed bridge is
+`1.0.24-1noble.20260921.043401`. Refreshing package metadata and running an APT
+simulation found `1.0.25-1noble.20261105.201232`; upgrading it would change only
+`ros-jazzy-ros-gz-bridge`, with no additions or removals. No package upgrade has
+been applied at this checkpoint; the shared-dependency change awaits the user's
+answer.
+
+The official [Jazzy changelog](https://github.com/gazebosim/ros_gz/blob/jazzy/ros_gz_bridge/CHANGELOG.rst)
+records an ownership-cycle fix in 1.0.25. The related
+[upstream issue](https://github.com/gazebosim/ros_gz/issues/951) describes bridge
+objects surviving into middleware teardown and intermittent shutdown crashes.
+This is a candidate explanation, not an established diagnosis of our allocator
+and mutex failures. A separate explicit-shutdown fix was subsequently
+[backported to Jazzy](https://github.com/gazebosim/ros_gz/pull/991); do not assume
+all later fixes are included in the 1.0.25 package.
+
+`tests/sensors/test_lidar_lifecycle.py` adds six opt-in real launch checks:
+three enabled view launches, scripted C&C startup/shutdown, bridge SIGTERM causing
+whole-launch shutdown, and default-disabled startup/shutdown. Each requires
+clean child exits, absence of escalation, no surviving recorded child PIDs,
+and removal of the enabled launch's temporary world directory. Tests are serial;
+they use ROS domain 186 and separate Gazebo partitions. They require a working
+display and built `rover_control` package.
+
+```bash
+source /etc/rover/ros-env.sh
+ROVER_LIDAR_RUNTIME_TESTS=1 python3 -m pytest Rover/tests/sensors/test_lidar_lifecycle.py -v
+```
+
+Normal `python3 -m pytest Rover/tests/sensors -q` skips these expensive runtime
+tests. Initial verification reported 29 passed / 6 skipped.
+
+Three initial quick shutdown trials passed on unmodified 1.0.24. These do not
+invalidate the earlier longer-run crash. An expanded trial had a test-instrumentation
+error: `/proc` arguments did not retain the temporary-world path after Gazebo
+rewrote its process title. The corrected harness gives each launch a private
+`TMPDIR` and checks that directory directly. Those instrumentation failures are
+not counted as rover failures or acceptance passes.
+
+The expanded trial also exposed a distinct early-interruption issue: stopping
+the default launch immediately after spawn can stop the robot description
+publisher while `gz_ros2_control` is still initializing. Gazebo then remained in
+its initialization wait and required SIGKILL escalation. The ready-state test
+now waits for controller-manager initialization; early-interruption robustness
+remains an explicit unresolved case, not a passing result.
+
+Local evidence: `Rover/artifacts/lidar-m1-lifecycle/`, including the failed
+instrumentation/early-interruption run under `before-full/`.
+
+The corrected suite passed **6/6** on the unchanged 1.0.24 package in 31.42 s
+(`before-corrected/`). These are ready-state smoke checks, not a resolution of
+the intermittent crash or the early-interruption failure. C&C coverage here ends
+after its scripted source starts; the earlier acquisition test supplies the
+full motion-and-stop evidence. Package-update validation remains pending.
+
+
+## Approved bridge update — November 18, 2026
+
+The user approved the update. APT upgraded only `ros-jazzy-ros-gz-bridge` from
+`1.0.24-1noble.20260921.043401` to `1.0.25-1noble.20261105.201232` in the existing
+ARM64 devcontainer; no packages were added or removed. The initial execution
+request timed out in automatic approval review before execution; its authorized
+retry completed successfully.
+
+`.devcontainer/Dockerfile` now checks that the installed bridge is at least
+1.0.25 before completing the image build. The check permits newer official
+versions and works across architectures; it does not pin the ARM64 build suffix.
+A full image rebuild has not been performed in this validation session.
+
+Team members who run the simulation should pull this change and rebuild their
+devcontainers, or update just the bridge in their existing container. Merely
+pulling Git changes or reopening a container does not upgrade installed packages.
+Instructions are in [the devcontainer quickstart](devcontainer_quickstart.md#lidar-bridge-update-november-2026).
+People only editing/reviewing code do not need a container update for that work.
+
+The lifecycle suite now adds a seventh case: leave the view simulation running
+for 30 seconds after cloud readiness, then check shutdown and temporary-world
+cleanup. This complements the three quick view trials and prior motion evidence.
+
+**PASS:** all 36 sensor tests (29 configuration/readiness checks plus seven live
+lifecycle cases) passed in 67.05 seconds on bridge 1.0.25. Every recorded launch
+child exited cleanly, and temporary sensor-world directories were removed.
+The Dockerfile's version comparison accepts the installed package and rejects
+1.0.24. Evidence is under `Rover/artifacts/lidar-m1-lifecycle/after-update/`.
+
+The shutdown abort did not reproduce in these trials. Because the old package
+also passed quick trials, this result does not prove the intermittent failure
+is eliminated. The separate early-startup interruption case remains unresolved.
+Full milestone data-equivalence, performance, and human visual acceptance remain
+pending as listed above.
