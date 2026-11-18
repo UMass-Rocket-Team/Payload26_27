@@ -6,6 +6,11 @@
   <xacro:property name="working_directory" value="$(cwd)"/>
   <xacro:arg name="controller_config" default="${config_source_path if config_source_path.startswith('/') else working_directory + '/' + config_source_path}"/>
 
+  <!-- Launch supplies all mount values from config/sensors/lidar.yaml.
+       Enabling without those mappings fails instead of creating invalid geometry. -->
+  <xacro:arg name="lidar_enabled" default="false"/>
+  <xacro:include filename="sensors/lidar_mount.xacro"/>
+
   <!-- Placeholder dimensions and masses: see docs/rover_docs/tracked_model.md. -->
   <xacro:property name="body_length" value="0.200"/>
   <xacro:property name="body_width" value="0.070"/>
@@ -127,6 +132,23 @@
   </xacro:macro>
   <xacro:track side="left" sign="${1}"/>
   <xacro:track side="right" sign="${-1}"/>
+
+  <xacro:if value="$(arg lidar_enabled)">
+    <xacro:lidar_mount
+      x="${float('$(arg lidar_mount_x_m)')}"
+      y="${float('$(arg lidar_mount_y_m)')}"
+      z="${float('$(arg lidar_mount_z_m)')}"
+      roll="${float('$(arg lidar_mount_roll_rad)')}"
+      pitch="${float('$(arg lidar_mount_pitch_rad)')}"
+      yaw="${float('$(arg lidar_mount_yaw_rad)')}"
+      stand_radius="${float('$(arg lidar_stand_radius_m)')}"
+      stand_height="${float('$(arg lidar_stand_height_m)')}"
+      stand_mass="${float('$(arg lidar_stand_mass_kg)')}"
+      housing_radius="${float('$(arg lidar_housing_radius_m)')}"
+      housing_height="${float('$(arg lidar_housing_height_m)')}"
+      housing_mass="${float('$(arg lidar_housing_mass_kg)')}"
+    />
+  </xacro:if>
 
   <ros2_control name="GazeboSimSystem" type="system">
     <hardware><plugin>gz_ros2_control/GazeboSimSystem</plugin></hardware>

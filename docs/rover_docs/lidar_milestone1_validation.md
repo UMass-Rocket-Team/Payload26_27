@@ -1,0 +1,419 @@
+# LiDAR Milestone 1 — staged implementation and validation
+
+## Component 4A: preflight and existing baseline — November 17, 2026
+
+This is the first review checkpoint. LiDAR implementation and backend selection
+have not started. No rover source, launch, world, controller, or container
+configuration was changed in this component.
+
+### Repository and runtime
+
+- Clean `main` at `7fd1a34fd7abb7300ee9a033db8c63dfa0cc009a` before work;
+  matches the handoff archive commit. No applicable `AGENTS.md` was found.
+- Host: Ubuntu 24.04.5, `aarch64`, QEMU VM. This verifies ARM64 virtualization;
+  it does not independently identify the underlying Apple hardware or UTM app.
+- Running development container: `b56bc1712169` (`focused_bell`), ARM64,
+  ROS Jazzy, Gazebo Harmonic / Sim **8.15.0**.
+- Gazebo Sensors **8.2.2**, Rendering **8.2.3**, `ros_gz_bridge` **1.0.24**,
+  and `gz_ros2_control` **1.2.20** installed.
+- X11 `DISPLAY=:0`; mounted Xauthority is readable and `xdpyinfo` succeeds.
+  Mesa **25.2.8**, llvmpipe LLVM **20.1.2**, OpenGL **4.5**, **Accelerated: no**.
+  Existing container setting `LIBGL_ALWAYS_SOFTWARE=1` was preserved.
+- View launch defaults to `ogre`; both Ogre and Ogre2 rendering libraries exist.
+  The Sensors system, lidar library, and gpu_lidar library are installed.
+  Library presence is not proof that a CPU ray sensor executes successfully.
+
+The current paths match the handoff: model
+`Rover/models/test_diff_drive_xacro.urdf`, simulation launch
+`Rover/launch/simulation/view_rover_launch.py`, and C&C entry point
+`Rover/launch/cnc_sim_launch.py`. Configuration and tests are shared workspace
+directories; only C&C is an installed ROS package. The simulation launch reads
+the model from the checkout, so no new package is needed solely for sensor
+configuration. The world currently contains Physics, UserCommands and
+SceneBroadcaster systems, but no Sensors system.
+
+### Commands and evidence
+
+Commands ran inside the existing devcontainer after
+`source /etc/rover/ros-env.sh`. Runtime inspection used `uname -m`,
+`gz sim --versions`, `glxinfo -B`, `xdpyinfo`, `dpkg-query`, and installed library
+and header inspection. The unchanged model passed:
+
+```bash
+xacro Rover/models/test_diff_drive_xacro.urdf > /tmp/lidar-m1-baseline.urdf
+gz sdf -p /tmp/lidar-m1-baseline.urdf > /tmp/lidar-m1-baseline.sdf
+gz sdf -k /tmp/lidar-m1-baseline.sdf
+# Valid.
+```
+
+Session-local instrumentation is in ignored
+`Rover/artifacts/lidar-m1-preflight/baseline_probe.py`. It launches the original
+entry points, observes messages without publishing commands, records controller
+state and Gazebo pose, then shuts down its launch. It uses isolated
+`ROS_DOMAIN_ID=184` and `GZ_PARTITION=lidar_m1_preflight_184` to avoid other
+sessions. GUI processes are included; no headless launch substitution was used.
+
+```bash
+export ROS_DOMAIN_ID=184 GZ_PARTITION=lidar_m1_preflight_184
+export ROS_LOG_DIR=/tmp/lidar-m1-preflight-ros-logs
+python3 Rover/artifacts/lidar-m1-preflight/baseline_probe.py view
+python3 Rover/artifacts/lidar-m1-preflight/baseline_probe.py cnc
+```
+
+Equivalent user entry points, from the repository root inside the container:
+
+```bash
+bash Rover/scripts/start_rover.sh
+# Stop the first launch before starting the second:
+ros2 launch Rover/launch/cnc_sim_launch.py input_mode:=scripted
+```
+
+Logs, summaries, topic/type lists, controller lists, and final poses are retained
+in the same ignored artifact directory. These are local evidence, not committed
+test fixtures. `runtime.txt` records the runtime and graphics checks.
+
+### Observed baseline
+
+- **PASS — model conversion:** Xacro expansion and SDF validation succeeded.
+- **PASS — view-only startup:** rover spawned at `(0, 0, 0.0275)` m, `/clock`
+  advanced, static TF was present, and no motion controllers were loaded.
+  The corrected probe also confirmed clean exits for every managed process.
+- **PASS — scripted C&C motion and stop:** both controllers activated;
+  requests and gateway outputs reached ±0.30 m/s and ±0.75 rad/s. Wheel
+  velocities reached 10.9091 rad/s; final measured wheel velocities were below
+  `6e-16` rad/s. The final 20 observed request and output messages were all zero.
+  Gazebo's final rover pose was `(0.240181, 0.176118, 0.027500)` m with yaw
+  `0.861805` rad, independently confirming model displacement.
+- **PASS — existing TF/messages:** C&C exposed `/clock`, `/joint_states`, both
+  command topics, odometry, `/tf` and `/tf_static`. Observed TF edges were
+  `base_link -> chassis`, chassis to both tracks and four rollers, and
+  `odom -> base_link`. No LiDAR frame or topic exists yet.
+- **PASS — C&C shutdown:** launch and all managed processes exited cleanly
+  when SIGINT was sent once to the launch process.
+- **NOT RUN — human GUI/keyboard acceptance:** X11 and GUI process startup
+  worked, but rendered appearance, camera interaction, and human keyboard
+  press/release/focus behavior were not visually verified.
+- **NOT RUN — full package regression suite:** no package source was changed;
+  this checkpoint exercises the existing simulation baseline.
+
+C&C observation received 26,763 clock messages, 2,683 joint-state messages,
+620 requests, 645 gateway outputs, and 1,315 odometry samples. Simulation time
+advanced 27.182 seconds during 33.428 wall seconds, giving observed **RTF 0.813**.
+This includes startup transients and observer overhead, and is not a controlled
+LiDAR overhead benchmark. CPU/RSS measurements remain for the backend trials.
+The repeated view-only run observed 10.687 simulation seconds over 13.441 wall
+seconds (**RTF 0.795**). No simulation/C&C processes remained after the checks.
+
+One initial C&C request was rejected for an invalid/stale/future timestamp during
+startup synchronization; subsequent requests produced the complete maneuver and
+final stop. Controller initialization/clock warnings also occurred. These are
+pre-LiDAR observations, not newly introduced regressions.
+
+The first probe sent SIGINT to the whole process group, producing a clock-bridge
+exit `-11` and a Gazebo Ruby `Errno::ESRCH` during shutdown. Its evidence is kept
+under `initial-group-signal-view-*`. The probe was corrected to signal only launch,
+which manages its children. Do not count the first run as clean-shutdown evidence.
+
+### Backend gate remains open
+
+Gazebo's [Harmonic migration guide](https://gazebosim.org/docs/harmonic/migrating_gazebo_classic_ros2_packages/)
+states that the physics-engine `ray` sensor is unsupported and describes
+`gpu_lidar`. The [sensor tutorial](https://gazebosim.org/docs/harmonic/sensors/)
+uses the Sensors system with Ogre2. The
+[bridge mapping](https://github.com/gazebosim/ros_gz/tree/ros2/ros_gz_bridge)
+lists `gz.msgs.PointCloudPacked` to `sensor_msgs/msg/PointCloud2`.
+These documented capabilities still require tests in this runtime.
+
+| Mandatory backend report item | Status at component 4A |
+| --- | --- |
+| Architecture / Gazebo | ARM64 devcontainer in Ubuntu VM / Sim 8.15.0 |
+| Native CPU lidar execution | NOT RUN |
+| gpu_lidar execution / renderer | NOT RUN; software OpenGL available |
+| Gazebo point-cloud topic/type | NOT OBSERVED |
+| ROS cloud fields/frame/rate | NOT TESTED |
+| CPU, memory, LiDAR RTF | NOT MEASURED |
+| Recommended/selected backend | None yet; runtime trials required |
+| Workarounds | None implemented |
+
+Next checkpoint: isolated CPU/gpu_lidar compatibility trials and the mandatory
+backend report before choosing a sensor backend. Mount/configuration defaults,
+including provisional range and vertical angular placement, must be presented
+for user agreement before implementation. PM/RM hardware variant is unknown.
+
+## Backend compatibility checkpoint — November 17, 2026
+
+**Selected approach: opt-in `gpu_lidar` using Ogre2 with existing Mesa software
+rendering. User approved proceeding on November 17, 2026 after reviewing the
+backend results and the explanation of Ogre2.**
+The native CPU preference cannot be met by the tested Gazebo sensor types.
+
+### Actual trials and performance
+
+All trials used the ARM64 devcontainer and installed versions identified above.
+The test created a separate world based on `rover_flat.sdf`, a stationary sensor
+at `(0, 0, 1)` m, and a box whose front face is 2 m forward. The original rover
+model and world were not edited. Gazebo ran server-only (`-s`) with X11 available
+for sensor rendering; no GUI or RViz was included in these measurements.
+`LIBGL_ALWAYS_SOFTWARE=1` was retained, with no package or graphics-stack changes.
+
+Trial settings were 180 horizontal by 11 vertical samples, horizontal ±π,
+vertical ±π/4, range 0.05–20 m, 11 Hz requested update rate, and no added noise.
+These are compatibility-test inputs, not confirmed L1 specifications or approved
+rover defaults. The ±π endpoints repeat the scan seam, so point slots are not
+all distinct ray directions.
+
+Each trial measured 20 wall seconds after five seconds of clock-based warmup.
+Readiness was determined by actual messages; waiting alone never counted as
+success. CPU is process-tree CPU time divided by wall time: **100% means one
+logical CPU**. Memory is summed RSS, which may double-count shared pages.
+Observer/CLI and desktop resource use are excluded. Resource samples were taken
+every approximately 0.5 seconds; these are short initial measurements, not
+performance acceptance thresholds.
+
+| Trial | Native / ROS cloud result | Gazebo CPU mean | Bridge CPU mean | Gazebo / bridge RSS mean | RTF | Shutdown |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| No sensor, same test world | None expected | 21.1% | 11.0% | 121.0 / 49.7 MiB | 0.983 | Clean |
+| CPU `lidar`, Ogre2 system | No scan or cloud | 25.3% | 13.2% | 123.9 / 49.7 MiB | 0.950 | Clean |
+| CPU `ray` alias, Ogre2 system | No scan or cloud | 22.4% | 11.7% | 123.9 / 49.7 MiB | 0.971 | Clean |
+| `gpu_lidar`, Ogre | Valid cloud | 109.5% | 10.3% | 434.6 / 50.2 MiB | 0.850 | Gazebo exit -11 |
+| `gpu_lidar`, Ogre2, first run | Valid cloud | 31.8% | 11.6% | 378.7 / 50.2 MiB | 0.972 | Clean |
+| `gpu_lidar`, Ogre2, confirmation | Valid cloud | 25.6% | 9.1% | 375.4 / 50.2 MiB | 0.994 | Gazebo clean; bridge exit -6 |
+| `gpu_lidar`, Ogre2, server stopped first | Valid cloud | 25.5% | 9.2% | 373.8 / 50.2 MiB | 0.998 | Clean |
+
+Both CPU tags logged `Sensor type LIDAR not supported yet. Try using a GPU
+LIDAR instead.` No native scan/cloud arrived despite advancing simulation time.
+`gz topic -i` confirmed no native cloud publisher. The bridge can advertise a
+ROS endpoint without receiving data, so endpoint presence was not counted as
+acquisition success. Likewise, subscribed topic names in `gz topic -l` do not
+prove a publisher exists.
+
+The Ogre trial produced data throughout the observation, but Gazebo exited with
+SIGSEGV (`-11`) during the shutdown procedure. No root cause is established.
+Ogre2 had lower observed CPU/memory use; its first run exited cleanly. Its
+confirmation run kept acquiring valid data and Gazebo exited cleanly, but the
+bridge aborted during shutdown with `malloc_consolidate(): unaligned fastbin
+chunk detected` (exit `-6`). Reliable pipeline shutdown is therefore **not yet
+validated**. Both runs stopped the bridge before Gazebo. Compared with the
+sensor-free world, the first Ogre2 run added approximately 11.3 percentage points
+of one CPU across Gazebo and bridge, and 258 MiB summed RSS. RTF changed from
+0.983 to 0.972; short-run variation prevents a precise slowdown claim.
+
+A targeted third Ogre2 trial stopped Gazebo before stopping the bridge. Both
+exited cleanly; all 222 measured native/ROS clouds matched. This is evidence for
+testing ordered shutdown during integration, **not proof that the intermittent
+abort is fixed**. The production launch has not been modified. The renderer
+recommendation is for functional acquisition, with lifecycle reliability still
+an open integration item.
+
+### Native and ROS acquisition contract
+
+- **PASS:** native `/trial/lidar/points` publisher is
+  `gz.msgs.PointCloudPacked`; `gz topic -i` and a one-message `gz topic -e`
+  capture confirm it. Native `/trial/lidar` also emits `gz.msgs.LaserScan`.
+- **PASS:** official one-way bridge publishes ROS `/lidar/points` as
+  `sensor_msgs/msg/PointCloud2`, without any conversion/processing node of ours.
+  The Python probe only observes data for validation.
+- **PASS:** `frame_id=lidar_link`, width 180, height 11, point step 32 bytes,
+  row step 5,760 bytes, payload 63,360 bytes; little-endian, `is_dense=false`.
+  XYZ and intensity are FLOAT32; ring is UINT16. There are **no per-point time
+  fields**. Intensity was legitimately emitted but zero throughout the first
+  cloud; this is not validated reflectivity.
+- **PASS:** in the first Ogre2 measurement window, native and both ROS
+  subscribers each received 216 clouds. All 216 native/ROS timestamp matches
+  had identical payload hashes. Fields, nonfinite returns, and acquisition stamps
+  were preserved. No unexpected filtering or fabricated timing fields were added.
+- **PASS:** the two subscriptions belong to separate ROS nodes in the same
+  observer process. This verifies independent subscriptions, not isolation
+  between subscriber processes or RViz rendering.
+- **PASS, with fidelity limits:** the target face appeared at x=1.99456–2.00722 m
+  in the first Ogre2 cloud. Its 978 finite XYZ returns spanned three dimensions;
+  1,002 nonfinite returns remained in the published cloud. This is a basic
+  geometry/frame check, not an accuracy calibration. The fixture has no rover TF;
+  `base_link -> lidar_link` still needs verification after mounting.
+- **PASS for observed QoS:** runtime endpoint inspection reports BEST_EFFORT
+  and VOLATILE. The bridge uses `SENSOR_DATA` and publisher queue 5, which selects
+  KEEP_LAST/depth 5. DDS graph introspection reports history/depth **UNKNOWN**;
+  do not claim those two values were independently measured from the graph.
+
+The first Ogre2 run measured **11.111 Hz simulation time**, **10.798 Hz wall
+time**, **22,000 point slots/s simulation time**, and **21,381 point slots/s wall
+time**. The observed timestamp interval was 0.090 s despite requesting 11 Hz;
+reporting the configured rate as the measured rate would be incorrect. The
+simulation-time throughput is 1.85% above the provisional 21,600 target. Based
+on the first static cloud, finite returns were approximately 10,867/s simulation
+time; empty-space rays explain why this differs from the point-slot count.
+No stamp interval exceeded 1.5 requested periods in the measured window, and
+both subscribers matched native delivery counts. This is not a guarantee of
+zero packet loss under other loads.
+
+The Ogre2 confirmation run received 221 native clouds and 221 clouds at each
+ROS subscriber during its measurement window, again with all matched payloads
+identical. It measured 11.040 Hz wall time and 11.111 Hz simulation time.
+Its CLI report confirms one PointCloud2 publisher, BEST_EFFORT/VOLATILE QoS,
+and two subscriptions; history/depth remains UNKNOWN. This resolves the initial
+CLI discovery miss, but does not resolve the separate shutdown abort.
+
+The bridge preserves the native update stamp. Gazebo's
+[GPU LiDAR update implementation](https://github.com/gazebosim/gz-sensors/blob/gz-sensors8/src/GpuLidarSensor.cc)
+assigns the simulation update time to the cloud, rather than providing individual
+point acquisition times. Both observer nodes used simulation time; the first
+Ogre2 run's ROS clock minus cloud stamp was 1/4/28 ms minimum/median/maximum
+over received samples. This includes scheduling and topic-delivery effects, not
+just sensor latency. Full point-time/LIO validation remains deferred.
+
+### Reproduction, limitations, and decision
+
+Local ignored evidence: `Rover/artifacts/lidar-m1-backend/`. Each trial directory
+contains its SDF, bridge YAML, process logs, CLI output, resource samples, and
+JSON summary; successful sensors also have native message captures.
+
+From the repository root inside the devcontainer:
+
+```bash
+source /etc/rover/ros-env.sh
+python3 Rover/artifacts/lidar-m1-backend/backend_probe.py lidar ogre2
+python3 Rover/artifacts/lidar-m1-backend/backend_probe.py ray ogre2
+python3 Rover/artifacts/lidar-m1-backend/backend_probe.py gpu_lidar ogre2
+python3 Rover/artifacts/lidar-m1-backend/backend_probe.py gpu_lidar ogre
+python3 Rover/artifacts/lidar-m1-backend/backend_probe.py none ogre2
+# Confirmation and alternative shutdown-order evidence:
+python3 Rover/artifacts/lidar-m1-backend/backend_probe.py gpu_lidar ogre2 confirm
+python3 Rover/artifacts/lidar-m1-backend/backend_probe.py gpu_lidar ogre2 server-first server-first
+```
+
+The probe isolates ROS domain 185 and a per-trial Gazebo partition, and stops
+its processes. Run trials sequentially. It is session-local instrumentation,
+not the eventual supported startup command. Initial `ros2 topic info` calls
+missed discovery; in-process endpoint/data checks succeeded. The probe now uses
+`--no-daemon --spin-time 3` for explicit CLI discovery.
+
+The existing launch's `--render-engine ogre` applies to **both server and GUI**, as
+confirmed by installed `gz sim --help`. Merely putting Ogre2 in a sensor plugin
+is therefore insufficient to guarantee the desired launch configuration.
+Proposed opt-in integration will set `--render-engine-server ogre2` and preserve
+the current GUI renderer with `--render-engine-gui`; the combined GUI/server path
+still requires validation. No existing launch flags were changed in this step.
+
+**USER DECISION RECORDED (§5):** the user approved the software-rendered
+`gpu_lidar`/Ogre2 approach for opt-in integration on November 17, 2026. This uses
+existing installed capabilities. Retaining a native CPU-only requirement would
+block the tested standard acquisition path and require a separate investigation.
+A custom CPU raycaster or changing simulator/version would be substantial,
+unvalidated work and has not been implemented. Hardware integration remains
+outside Milestone 1.
+
+**Still NOT RUN:** mounted sensor, moving rover plus cloud, mount TF, RViz,
+GUI/server renderer coexistence, and full-rover LiDAR overhead. These isolated
+trials do not complete Milestone 1. The backend is approved but not integrated; no C&C or
+drivetrain files changed, and no new production ROS node was introduced.
+All trial simulation/bridge processes were stopped after validation.
+
+## Component 4B: mount implementation — dimensions approved November 17, 2026
+
+The existing chassis was rechecked: 200 × 70 × 35 mm, with `base_link` at its
+center and the upper surface at z=17.5 mm. The user approved the following
+dimensions for this toy simulation only; they do not describe the physical L1.
+
+| Property | Approved provisional value |
+| --- | --- |
+| Stand base relative to `base_link` | x=75 mm, y=0, z=17.5 mm |
+| Vertical cylindrical stand | diameter 8 mm, height 30 mm, mass 10 g |
+| Cylindrical sensor housing | diameter 30 mm, height 20 mm, mass 30 g |
+| Sensor center / `lidar_link` | x=75 mm, y=0, z=57.5 mm |
+| Sensor roll/pitch/yaw | 0 / 0 / 0 radians |
+
+At the approved pose, the housing reaches x=90 mm, within the chassis front
+edge at x=100 mm; its y extent is ±15 mm, within the chassis sides at ±35 mm.
+The stand bottom meets the chassis top and its top meets the housing bottom.
+These analytical checks establish clearance at the approved pose only. Changes
+to dimensions, offsets, or housing rotation require checking clearance again.
+
+The mount uses fixed joints, matching visual/collision geometry, and
+solid-cylinder inertias derived from configurable mass and dimensions. The
+normal simulation keeps LiDAR disabled by default. Scan bounds, range,
+density, and noise defaults are separate configuration decisions; the earlier
+backend test settings do not automatically become production defaults.
+
+### Changes and verification commands
+
+- `Rover/config/sensors/lidar.yaml`: single source for approved mount values,
+  masses, orientations, and `enabled: false`.
+- `Rover/models/sensors/lidar_mount.xacro`: cylindrical stand and housing with
+  valid inertias; fixed chain `base_link -> lidar_stand -> lidar_link`.
+- `Rover/models/test_diff_drive_xacro.urdf`: includes the optional mount. Existing
+  links, drivetrain interfaces, and controller configuration are unchanged.
+- `Rover/launch/simulation/view_rover_launch.py`: validates YAML, passes scalar
+  values into Xacro, and supports `lidar_enabled` and `lidar_config` arguments.
+  No tuning values are duplicated in Xacro. Robot state publisher owns the
+  fixed transforms; no separate static transform node was added.
+- `Rover/tests/sensors/test_lidar_mount.py`: 15 configuration/model checks.
+
+From the repository root **inside the devcontainer**, stop other simulations
+and run one launch at a time:
+
+```bash
+source /etc/rover/ros-env.sh
+# Mount preview only; component 4B does not publish /lidar/points yet.
+ros2 launch Rover/launch/simulation/view_rover_launch.py lidar_enabled:=true
+# Or preview the mount during the existing scripted C&C demonstration:
+ros2 launch Rover/launch/cnc_sim_launch.py input_mode:=scripted lidar_enabled:=true
+# While either enabled launch is running, inspect the composed transform:
+ros2 run tf2_ros tf2_echo base_link lidar_link
+# Run static configuration/model checks:
+python3 -m pytest Rover/tests/sensors -q
+```
+
+`lidar_enabled:=true` overrides YAML for that launch; `false` disables it;
+omitting the argument uses YAML. `lidar_config:=/absolute/path/lidar.yaml` selects
+another configuration. Restart to apply edits. The argument-free
+`bash Rover/scripts/start_rover.sh` keeps its existing behavior with the shipped
+disabled configuration. No generated robot/world file is written into the
+source directories. Enabling Xacro directly requires the validated launch
+mappings; mount dimensions have no hidden numeric defaults.
+
+### Component 4B results
+
+- **PASS:** 15 pytest checks, including invalid/nonfinite input rejection,
+  positive dimensions/masses, fixed-frame geometry, enabled/disabled behavior,
+  and preserved existing robot elements.
+- **PASS:** temporary YAML edit of mount x from 0.075 to 0.060 m changed the
+  generated joint origin. Doubling housing mass doubled its computed inertia.
+  Shipped configuration remained unchanged during these tests.
+- **PASS:** disabled model matches the original HEAD description exactly after
+  XML normalization. Enabling only adds the two mount links and two fixed joints.
+- **PASS:** mounted Xacro expands and `gz sdf -p` / `gz sdf -k` reports `Valid.`.
+  Converted SDF retains both mount collisions at their intended poses; total
+  model mass is 0.740 kg, including the approved 40 g mount/housing addition.
+- **PASS:** mounted view-only launch exposes static transforms with translation
+  `(0.075, 0, 0.0325)` m from base to stand and `(0, 0, 0.025)` m from stand to
+  LiDAR, both identity rotation. Their composition is the approved origin.
+- **PASS:** mounted scripted C&C activates both controllers, reaches requests
+  and outputs of ±0.30 m/s and ±0.75 rad/s, and ends with 20 consecutive zero
+  request/output messages. Final wheel speeds were below `3e-15` rad/s.
+  Gazebo's final pose was `(0.297295, 0.118500, 0.027500)` m, roll/pitch zero,
+  yaw 0.775832 rad. The rover moved and ended upright; this is a short stability
+  smoke test, not a comprehensive dynamics certification.
+- **PASS:** mounted view and C&C launches and all their child processes exited
+  cleanly. Measured RTF was 0.818 view-only and 0.832 C&C, with GUI processes
+  included but no LiDAR acquisition.
+- **PASS on retry / intermittent startup unresolved:** the default-disabled
+  launch spawned the original rover, exposed no LiDAR TF, advanced `/clock`,
+  kept controllers unloaded, and exited cleanly on retry with a fresh Gazebo
+  partition. Its first attempt never exposed the world-creation service or
+  clock and needed launch's SIGTERM escalation. No code changed between attempts;
+  the cause is unestablished. Failed evidence is retained under
+  `artifacts/lidar-m1-mount/default/initial-failure-*`; do not count that attempt
+  as passing. The existing spawn callback also logged success after an interrupted
+  create process returned zero; actual pose/clock evidence determined the result.
+- **OBSERVED:** C&C logged two stale/invalid/future-stamp rejections during the
+  scripted run; the baseline also exhibited this category of warning. Motion
+  and final stopping succeeded; exact timing/performance equivalence is not
+  claimed, especially with the additional 40 g mass.
+- **NOT RUN:** human visual confirmation of stand appearance, live keyboard
+  interaction, and mounted LiDAR acquisition. No sensor plugin, point bridge,
+  or preprocessing node was added in this component. Backend shutdown findings
+  remain open for the later acquisition/lifecycle integration.
+
+Local evidence and session instrumentation: `Rover/artifacts/lidar-m1-mount/`.
+The user review checkpoint is the mount preview above. Sensor settings and
+acquisition integration are the next component, after this review.

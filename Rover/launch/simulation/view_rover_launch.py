@@ -1,21 +1,62 @@
 """Open a flat world and spawn the current rover, without activating motion."""
 
+import math
 import os
 from pathlib import Path
 
+import yaml
 import xacro
 from launch import LaunchDescription
-from launch.actions import EmitEvent, ExecuteProcess, LogInfo, RegisterEventHandler
+from launch.actions import (
+    DeclareLaunchArgument, EmitEvent, ExecuteProcess, LogInfo,
+    OpaqueFunction, RegisterEventHandler,
+)
 from launch.event_handlers import OnProcessExit
 from launch.events import Shutdown
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
 
-def generate_launch_description():
+def lidar_mount_mappings(config_path, enabled="config"):
+    """Read the authoritative SI configuration and reject invalid geometry."""
+    with open(config_path, encoding="utf-8") as stream:
+        config = yaml.safe_load(stream)
+    expected = {
+        "mount": ("x_m", "y_m", "z_m", "roll_rad", "pitch_rad", "yaw_rad"),
+        "stand": ("radius_m", "height_m", "mass_kg"),
+        "housing": ("radius_m", "height_m", "mass_kg"),
+    }
+    if not isinstance(config, dict) or set(config) != {"enabled", *expected}:
+        raise ValueError("LiDAR configuration requires enabled, mount, stand, housing")
+    if type(config["enabled"]) is not bool:
+        raise ValueError("LiDAR enabled must be a YAML boolean")
+    if enabled not in ("config", "true", "false"):
+        raise ValueError("lidar_enabled must be config, true, or false")
+    active = config["enabled"] if enabled == "config" else enabled == "true"
+    mappings = {"lidar_enabled": str(active).lower()}
+    for section, keys in expected.items():
+        values = config[section]
+        if not isinstance(values, dict) or set(values) != set(keys):
+            raise ValueError(f"Invalid LiDAR {section} keys; expected {keys}")
+        for key in keys:
+            value = values[key]
+            if type(value) not in (int, float) or not math.isfinite(value):
+                raise ValueError(f"LiDAR {section}.{key} must be a finite number")
+            if section != "mount" and value <= 0:
+                raise ValueError(f"LiDAR {section}.{key} must be positive")
+            mappings[f"lidar_{section}_{key}"] = str(float(value))
+    return mappings
+
+
+def launch_rover(context):
     rover_dir = Path(__file__).resolve().parents[2]
     description = xacro.process_file(
-        str(rover_dir / "models/test_diff_drive_xacro.urdf")
+        str(rover_dir / "models/test_diff_drive_xacro.urdf"),
+        mappings=lidar_mount_mappings(
+            LaunchConfiguration("lidar_config").perform(context),
+            LaunchConfiguration("lidar_enabled").perform(context),
+        ),
     ).toxml()
 
     gazebo = ExecuteProcess(
@@ -78,11 +119,26 @@ def generate_launch_description():
             on_exit=[EmitEvent(event=Shutdown(reason=f"{name} exited"))],
         )))
 
-    return LaunchDescription([
+    return [
         *handlers,
         LogInfo(msg="Starting Gazebo and the rover. Press Ctrl+C to stop everything."),
         state_publisher,
         clock_bridge,
         gazebo,
         spawn,
+    ]
+
+
+def generate_launch_description():
+    rover_dir = Path(__file__).resolve().parents[2]
+    return LaunchDescription([
+        DeclareLaunchArgument(
+            "lidar_enabled", default_value="config", choices=["config", "true", "false"],
+            description="Component 4B: enable the LiDAR mount only; no point cloud yet.",
+        ),
+        DeclareLaunchArgument(
+            "lidar_config", default_value=str(rover_dir / "config/sensors/lidar.yaml"),
+            description="Central LiDAR configuration in SI units.",
+        ),
+        OpaqueFunction(function=launch_rover),
     ])

@@ -1,0 +1,35 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <!-- Only geometry and fixed TF in component 4B; no sensor plugin yet. -->
+  <xacro:macro name="lidar_cylinder" params="radius height mass color">
+    <visual>
+      <geometry><cylinder radius="${radius}" length="${height}"/></geometry>
+      <material name="${color}"/>
+    </visual>
+    <collision>
+      <geometry><cylinder radius="${radius}" length="${height}"/></geometry>
+    </collision>
+    <inertial>
+      <mass value="${mass}"/>
+      <inertia ixx="${mass * (3 * radius**2 + height**2) / 12}" ixy="0" ixz="0"
+               iyy="${mass * (3 * radius**2 + height**2) / 12}" iyz="0"
+               izz="${mass * radius**2 / 2}"/>
+    </inertial>
+  </xacro:macro>
+  <xacro:macro name="lidar_mount" params="x y z roll pitch yaw stand_radius stand_height stand_mass housing_radius housing_height housing_mass">
+    <joint name="lidar_stand_joint" type="fixed">
+      <parent link="base_link"/><child link="lidar_stand"/>
+      <origin xyz="${x} ${y} ${z + stand_height / 2}"/>
+    </joint>
+    <link name="lidar_stand">
+      <xacro:lidar_cylinder radius="${stand_radius}" height="${stand_height}" mass="${stand_mass}" color="hub"/>
+    </link>
+    <joint name="lidar_joint" type="fixed">
+      <parent link="lidar_stand"/><child link="lidar_link"/>
+      <origin xyz="0 0 ${stand_height / 2 + housing_height / 2}" rpy="${roll} ${pitch} ${yaw}"/>
+    </joint>
+    <link name="lidar_link">
+      <xacro:lidar_cylinder radius="${housing_radius}" height="${housing_height}" mass="${housing_mass}" color="rubber"/>
+    </link>
+  </xacro:macro>
+</robot>
