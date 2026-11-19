@@ -1,5 +1,17 @@
 #!/usr/bin/env python3
 """One-shot acquisition readiness check; never republishes or filters a cloud."""
+import signal
+import sys
+
+# Install cancellation before importing ROS, which may still be loading when
+# launch is interrupted immediately after spawning the rover.
+if __name__ == "__main__":
+    def cancel(signum, frame):
+        sys.exit(0)
+
+    signal.signal(signal.SIGINT, cancel)
+    signal.signal(signal.SIGTERM, cancel)
+
 import argparse
 import math
 import struct
@@ -8,6 +20,7 @@ import time
 import rclpy
 from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
+from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import PointCloud2, PointField
 
 
@@ -43,7 +56,7 @@ def main():
     args = parser.parse_args()
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error("timeout must be finite and positive")
-    rclpy.init()
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = rclpy.create_node("lidar_readiness", parameter_overrides=[Parameter("use_sim_time", value=True)])
     ready = False
     reason = "no cloud received"

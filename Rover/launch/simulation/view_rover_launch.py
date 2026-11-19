@@ -3,6 +3,8 @@
 import importlib.util
 import math
 import os
+import shlex
+import signal
 import sys
 import tempfile
 from pathlib import Path
@@ -12,13 +14,87 @@ import xacro
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument, EmitEvent, ExecuteProcess, LogInfo,
-    OpaqueFunction, RegisterEventHandler,
+    OpaqueFunction, RegisterEventHandler, TimerAction,
 )
 from launch.event_handlers import OnProcessExit
-from launch.events import Shutdown
+from launch.events import Shutdown, matches_action
+from launch.events.process import SignalProcess
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
+
+
+class GazeboGui(ExecuteProcess):
+    """Retry graceful termination while Qt finishes loading its event loop."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._stop_retry = None
+        self._exited = False
+
+    def exited(self, event, context):
+        self._exited = True
+        if self._stop_retry is not None:
+            self._stop_retry.cancel()
+        return []
+
+    def _request_stop(self, context):
+        if self._exited:
+            return []
+        self._stop_retry = TimerAction(
+            period=0.25, cancel_on_shutdown=False,
+            actions=[OpaqueFunction(function=self._request_stop)],
+        )
+        return [EmitEvent(event=SignalProcess(
+            signal_number=signal.SIGTERM, process_matcher=matches_action(self),
+        )), self._stop_retry]
+
+    def _shutdown_process(self, context, *, send_sigint):
+        actions = super()._shutdown_process(context, send_sigint=False)
+        if actions is not None and self.process_details is not None:
+            actions.extend(self._request_stop(context))
+        return actions
+
+
+class ShutdownAfterExit:
+    """Defer shutdown until a prerequisite exits, with a bounded fallback."""
+
+    def __init__(self, *, shutdown_wait, **kwargs):
+        super().__init__(**kwargs)
+        self._wait_seconds = shutdown_wait
+        self._dependency_stopped = False
+        self._shutdown_wait = None
+
+    def _release(self, context):
+        self._dependency_stopped = True
+        if self._shutdown_wait is not None:
+            self._shutdown_wait.cancel()
+        return super()._shutdown_process(context, send_sigint=True)
+
+    def dependency_exited(self, event, context):
+        self._dependency_stopped = True
+        if self._shutdown_wait is not None:
+            return self._release(context)
+        return []
+
+    def _shutdown_process(self, context, *, send_sigint):
+        if self._dependency_stopped or self.process_details is None:
+            return super()._shutdown_process(context, send_sigint=True)
+        if self._shutdown_wait is None:
+            self._shutdown_wait = TimerAction(
+                period=self._wait_seconds, cancel_on_shutdown=False,
+                actions=[OpaqueFunction(function=self._release)],
+            )
+            return [self._shutdown_wait]
+        return []
+
+
+class DescriptionPublisher(ShutdownAfterExit, Node):
+    """Preserve the robot description until the server exits."""
+
+
+class GazeboServer(ShutdownAfterExit, ExecuteProcess):
+    """Preserve Gazebo services until the GUI finishes loading and exits."""
 
 
 def lidar_mount_mappings(config_path, enabled="config"):
@@ -94,14 +170,30 @@ def launch_rover(context):
         module.write_lidar_world(world, output)
         world = output
         render_args = ["--render-engine-gui", renderer, "--render-engine-server", "ogre2"]
-    gazebo = ExecuteProcess(
-        cmd=["gz", "sim", "-r", "-v", "2", str(world), *render_args],
+    gazebo = GazeboServer(
+        shutdown_wait=18.0,
+        prefix=shlex.join([
+            sys.executable, str(rover_dir / "scripts/environment/isolate_process_group.py"),
+        ]),
+        cmd=["gz", "sim", "-s", "-r", "-v", "2", str(world), *render_args],
         output="screen",
     )
-    state_publisher = Node(
+    gui = GazeboGui(
+        cmd=["gz", "sim", "-g", "-v", "2", "--render-engine-gui", renderer],
+        prefix=shlex.join([
+            sys.executable, str(rover_dir / "scripts/environment/isolate_process_group.py"),
+        ]),
+        output="screen",
+    )
+    state_publisher = DescriptionPublisher(
+        shutdown_wait=35.0,
         package="robot_state_publisher",
         executable="robot_state_publisher",
         name="robot_state_publisher",
+        # Terminal Ctrl+C must also respect dependency-driven shutdown order.
+        prefix=shlex.join([
+            sys.executable, str(rover_dir / "scripts/environment/isolate_process_group.py"),
+        ]),
         parameters=[{
             "robot_description": ParameterValue(description, value_type=str),
             "use_sim_time": True,
@@ -136,7 +228,7 @@ def launch_rover(context):
                 LogInfo(msg="Rover spawn failed; stopping startup."),
                 EmitEvent(event=Shutdown(reason="Rover spawn failed")),
             ]
-        return ([readiness] if enabled else []) + [LogInfo(msg=(
+        return [LogInfo(msg=(
             "Rover spawned. Select tracked_rover in Gazebo's Entity Tree and "
             "use Move To to focus the camera. Press Ctrl+C here to stop."
         ))]
@@ -165,6 +257,11 @@ def launch_rover(context):
         return []
 
     handlers = [RegisterEventHandler(OnProcessExit(target_action=spawn, on_exit=after_spawn))]
+    handlers.append(RegisterEventHandler(OnProcessExit(target_action=gui, on_exit=gui.exited)))
+    handlers.append(RegisterEventHandler(OnProcessExit(
+        target_action=gui, on_exit=gazebo.dependency_exited)))
+    handlers.append(RegisterEventHandler(OnProcessExit(
+        target_action=gazebo, on_exit=state_publisher.dependency_exited)))
     handlers.append(RegisterEventHandler(OnProcessExit(target_action=gazebo, on_exit=cleanup_world)))
     if enabled:
         handlers.extend([
@@ -174,6 +271,7 @@ def launch_rover(context):
         ])
     for process, name in [
         (gazebo, "Gazebo"),
+        (gui, "Gazebo GUI"),
         (state_publisher, "Robot state publisher"),
         (clock_bridge, "Clock bridge"),
     ]:
@@ -187,8 +285,9 @@ def launch_rover(context):
         LogInfo(msg="Starting Gazebo and the rover. Press Ctrl+C to stop everything."),
         state_publisher,
         clock_bridge,
-        *([lidar_bridge] if enabled else []),
+        *([lidar_bridge, readiness] if enabled else []),
         gazebo,
+        gui,
         spawn,
     ]
 
