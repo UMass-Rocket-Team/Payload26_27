@@ -739,3 +739,124 @@ preservation for this run, not guaranteed lossless best-effort transport.
 Controlled mounted performance comparison, live configuration propagation,
 and RViz/human visual acceptance remain separate pending items. The earlier
 startup GUI shutdown limitation remains open.
+
+### User verification after container rebuild — 2026-11-19
+
+The user reported successful acquisition readiness in the rebuilt container:
+finite XYZ, `lidar_link`, valid layout, and simulation clock. They then confirmed
+that RViz's PointCloud2 status was good and points were visible, and that the
+RobotModel appeared. Ground alignment/orientation was not explicitly confirmed.
+During the scripted C&C run, they confirmed both rover motion/final stopping in
+Gazebo and continued PointCloud2 display with good status in RViz.
+
+The user also ran the equivalence checker and supplied its passing summary.
+Three independent observer PIDs captured 275 native / 263 ROS-1 / 276 ROS-2
+clouds overall. In the common **23.636 simulation-second window**, all three
+captured **261 matching clouds**, with no metadata/payload mismatches or
+missing/extra ROS stamps. The example cloud was `lidar_link`, 180 × 11,
+63,360 bytes, with XYZ/intensity FLOAT32 and ring UINT16, little-endian and
+non-dense. Different overall totals include discovery/capture edges outside
+the comparison window and are not used as evidence of dropped clouds within it.
+These are user-reported observations and supplied output, not an additional
+agent-operated run.
+
+For configuration propagation, the user made a temporary YAML copy with
+`scan.horizontal_samples: 90`, launched with `lidar_config:=/tmp/lidar-test.yaml`,
+and reported `/lidar/points` width **90**. This confirms that horizontal sample
+configuration propagates through YAML, launch/Xacro, Gazebo, and the bridge.
+Other settings were not individually varied in this manual check. The
+repository's configuration remains at 180 horizontal samples. Controlled mounted
+performance comparison remains pending; startup GUI shutdown remains a known
+limitation.
+
+The user then relaunched without the temporary configuration and confirmed that
+the cloud width returned to **180**. Default restoration is verified.
+
+### Reproducible mounted performance measurement
+
+`Rover/scripts/checks/check_lidar_performance.py` attaches to exactly one running
+view-only rover launch. It publishes nothing, starts/stops no simulator, and uses
+Linux `/proc` with the existing ROS Python packages (no added dependency).
+It waits five wall seconds for discovery/warmup and measures for 30 wall seconds.
+It checks that the expected simulator processes and LiDAR mode are present and
+that the process tree remains stable during capture.
+
+For a comparison, close RViz and keep the rover stationary, the Gazebo camera
+view the same, and other workload comparable in both runs. With the default
+LiDAR-enabled view launch running:
+
+```bash
+python3 Rover/scripts/checks/check_lidar_performance.py enabled /tmp/lidar-enabled-performance.json
+```
+
+Stop that simulator, relaunch the same view launch with `lidar_enabled:=false`,
+and repeat:
+
+```bash
+python3 Rover/scripts/checks/check_lidar_performance.py disabled /tmp/lidar-disabled-performance.json
+```
+
+Each JSON file retains the summary, process commands/PIDs, CPU/RSS samples,
+clock samples, and cloud arrival/acquisition samples. CPU is measured from
+process user/system time: 100% means one logical CPU, so totals may exceed 100%.
+RSS is summed resident memory and can count shared pages more than once.
+Server, GUI, description publisher, clock bridge, LiDAR bridge, and other launch
+children are reported separately. The observer and RViz are outside the process
+totals, though running them can still affect machine load. RTF is advancing
+`/clock` time divided by monotonic wall time. Cloud rates and point throughput
+include all organized cloud entries, including invalid returns; they do not
+measure only finite hits. Maximum acquisition-stamp gap is reported without
+asserting a dropped-publication count. There are no invented performance
+pass/fail thresholds.
+
+A three-second enabled-mode smoke check with two-second warmup succeeded in the
+rebuilt container while the user's simulator/RViz were running. This verified
+the instrument, not a controlled performance comparison.
+
+### User-supplied paired performance results — 2026-11-19
+
+The user ran the same checker for 30 wall seconds with LiDAR enabled and then
+disabled after restoring the default 180-column configuration. The procedure
+specified closed RViz, a stationary view-only rover, and the same camera view.
+These are single sequential runs, not repeated trials or an isolated causal
+benchmark. The results below come from the summaries supplied by the user.
+
+| Measurement | LiDAR disabled | LiDAR enabled |
+| --- | ---: | ---: |
+| Capture duration, wall seconds | 30.001 | 30.000 |
+| Simulation real-time factor | 0.8895 | 0.8746 |
+| Summed mean RSS, MiB | 694.79 | 1,002.69 |
+| Summed mean CPU, percent of one logical CPU | 292.32 | 287.27 |
+| Gazebo server mean CPU, same units | 25.33 | 31.97 |
+| Gazebo GUI mean CPU, same units | 260.05 | 244.00 |
+| LiDAR bridge mean CPU, same units | absent | 3.73 |
+| Gazebo server mean RSS, MiB | 181.38 | 433.25 |
+| LiDAR bridge mean RSS, MiB | absent | 51.32 |
+| Received clouds | 0 | 289 |
+| Cloud rate per wall second | not applicable | 9.619 |
+| Cloud rate per simulation second | not applicable | 11.000 |
+| Entries per cloud, including invalid returns | not applicable | 1,980 |
+| Entries per wall second | not applicable | 19,045 |
+| Entries per simulation second | not applicable | 21,781 |
+
+Observed summed RSS increased **307.90 MiB**. RTF decreased by 0.0149,
+equivalent to 1.49 percentage points of real-time speed (about 1.67% relative).
+Gazebo server CPU increased by 6.63 percentage points of one core; the LiDAR
+bridge used another 3.73. GUI CPU varied by roughly 16.05 points in the opposite
+direction, making overall CPU slightly lower in the enabled run. This is not
+evidence that enabling LiDAR saves CPU. Summed RSS includes shared-page double
+counting and the observed memory difference includes both the sensor/rendering
+setup and bridge.
+
+The enabled cloud frame was `lidar_link`; maximum observed acquisition-stamp gap
+was 0.091 simulation seconds. This does not independently prove a zero loss or
+latency guarantee. No clouds were observed in disabled mode, as expected. The
+user's capture files were `/tmp/lidar-enabled-performance.json` and
+`/tmp/lidar-disabled-performance.json` inside their container; those temporary
+files are not committed evidence. The supplied summaries are recorded here.
+
+Initial mounted performance reporting is complete. No performance acceptance
+threshold has been set, so these figures are reported rather than labelled a
+performance pass/fail. The startup GUI shutdown limitation remains open, and
+ground alignment/orientation still needs explicit visual confirmation before
+claiming that part of the visual acceptance checklist.
