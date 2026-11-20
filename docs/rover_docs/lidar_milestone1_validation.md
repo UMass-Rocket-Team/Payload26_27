@@ -860,3 +860,24 @@ threshold has been set, so these figures are reported rather than labelled a
 performance pass/fail. The startup GUI shutdown limitation remains open, and
 ground alignment/orientation still needs explicit visual confirmation before
 claiming that part of the visual acceptance checklist.
+
+### Inspecting decoded points
+
+`PointCloud2.data` is a packed byte buffer rather than a YAML list of XYZ
+objects. The field definitions specify how to interpret each point's bytes.
+The ROS CLI's `--no-arr` option deliberately hides the payload array. To inspect
+actual point coordinates from a running LiDAR-enabled simulation:
+
+```bash
+python3 Rover/scripts/checks/inspect_lidar_points.py
+# Print every finite XYZ hit from one cloud:
+python3 Rover/scripts/checks/inspect_lidar_points.py --limit 0
+```
+
+This subscriber uses the installed `sensor_msgs_py.point_cloud2.read_points_list`
+decoder. It prints frame, acquisition time, entry/finite/invalid counts, and
+XYZ coordinates in metres. It waits at most 15 seconds for one message and then
+exits. Invalid entries are omitted only from this terminal display; the topic's
+data is not changed or republished. Consumers can decode other fields or retain
+invalid entries according to their own needs. An initial live decoding check
+received 1,980 entries, including 900 finite hits, and printed actual XYZ values.
