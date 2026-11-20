@@ -40,6 +40,8 @@ def generate_launch_description() -> launch.LaunchDescription:
     )
 
     def activated(event: ProcessExited, context: launch.LaunchContext) -> list[action.Action]:
+        if context.is_shutdown:
+            return []
         if event.returncode != 0:
             return [
                 actions.LogInfo(msg="Controller activation failed; stopping C&C bringup."),

@@ -1,6 +1,7 @@
 # Multi-platform index: linux/amd64 and linux/arm64/v8; reviewed 2026-10-30.
 FROM ros:jazzy-ros-base-noble@sha256:8eed0a4669bbf43ee331878a4c39bd8ebddea8e3312a58b4fae8edb14526b617
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+# LiDAR bridge ownership-cycle fix; fail the build if the repository is older.
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     ros-jazzy-desktop ros-jazzy-ros-gz \
     ros-jazzy-navigation2 ros-jazzy-nav2-bringup \
@@ -13,6 +14,8 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     ros-dev-tools build-essential cmake gdb git python3 python3-pip \
     python3-venv python3-pytest python3-pygame python3-yaml bash-completion sudo \
     libgl1-mesa-dri libglx-mesa0 mesa-utils xauth x11-utils \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' ros-jazzy-ros-gz-bridge)" \
+       ge 1.0.25 \
     && mkdir -p /usr/local/share/rover \
     && dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\n' \
        | sort > /usr/local/share/rover/dependencies.tsv \

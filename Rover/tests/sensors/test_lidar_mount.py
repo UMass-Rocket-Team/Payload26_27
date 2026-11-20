@@ -69,7 +69,7 @@ def test_existing_description_unchanged_when_mount_added():
     baseline = expand()
     mounted = expand(enabled='true')
     for child in list(mounted):
-        if child.attrib.get('name') in {'lidar_stand','lidar_link','lidar_stand_joint','lidar_joint'}:
+        if child.attrib.get('reference') == 'lidar_link' or child.attrib.get('name') in {'lidar_stand','lidar_link','lidar_stand_joint','lidar_joint'}:
             mounted.remove(child)
     def canonical(node):
         return (node.tag, sorted(node.attrib.items()), (node.text or '').strip(), [canonical(c) for c in node])

@@ -78,6 +78,28 @@ shared dependencies in the Dockerfile. To deliberately refresh package versions,
 use **Rebuild Container Without Cache**, then repeat the checks; this downloads
 packages again and can use substantial disk space. It is not needed daily.
 
+## LiDAR bridge update (November 2026)
+
+The LiDAR simulation environment requires `ros-jazzy-ros-gz-bridge` **1.0.25 or
+newer** for its upstream ownership-cycle fix. After pulling the Dockerfile
+change, teammates with existing containers should stop their simulations and
+select **Dev Containers: Rebuild Container**. New builds enforce the minimum;
+simply reopening an old container does not update packages.
+
+Alternatively, update just the bridge inside an existing container:
+
+```bash
+sudo apt-get update
+sudo apt-get install --only-upgrade ros-jazzy-ros-gz-bridge
+dpkg-query -W ros-jazzy-ros-gz-bridge
+```
+
+Check that the reported version is at least 1.0.25. No host ROS installation is
+needed. This update matters for teammates running the simulation; editing or
+reviewing the repository alone does not require it. See the
+[LiDAR validation record](lidar_milestone1_validation.md) for tested versions and
+remaining shutdown limitations.
+
 ## Commit and push
 
 From the repository root inside the container:

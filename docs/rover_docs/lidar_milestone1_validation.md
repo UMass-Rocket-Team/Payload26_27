@@ -417,3 +417,467 @@ mappings; mount dimensions have no hidden numeric defaults.
 Local evidence and session instrumentation: `Rover/artifacts/lidar-m1-mount/`.
 The user review checkpoint is the mount preview above. Sensor settings and
 acquisition integration are the next component, after this review.
+
+## Acquisition preparation — November 18, 2026 (historical checkpoint)
+
+Work resumed on `feature/lidar-integration` from mount commit `f67921d`.
+At that checkpoint, the following pieces were implemented but not yet wired
+into the launch. The next section records their subsequent integration:
+
+- `models/sensors/lidar_sensor.xacro`: parameterized `gpu_lidar` attached to
+  `lidar_link`, with scan values supplied by its caller and optional Gaussian
+  noise. There are no numeric scan defaults in this macro.
+- `config/sensors/lidar_bridge.yaml`: one-way native `/lidar/scan/points`
+  PointCloudPacked to ROS `/lidar/points` PointCloud2, sensor-data QoS and queue
+  depth 5; no frame rewriting or processing.
+- `launch/simulation/lidar_world.py`: writes a caller-owned temporary world with
+  exactly one Ogre2 Sensors system, preserving the original flat-world file.
+- `tests/sensors/test_lidar_acquisition.py`: bridge-contract, world-preservation,
+  and parameter/noise propagation checks. Together with mount tests,
+  `python3 -m pytest Rover/tests/sensors -q` reports **19 passed**.
+
+At that checkpoint, production scan defaults awaited user confirmation: proposed horizontal
+360°, vertical −45° to +45°, 180 × 11 samples, 11 Hz requested rate, 0.05–20 m
+range, and disabled noise. These values have not been added to `lidar.yaml`.
+The sensor/bridge are not started by the existing launch, and no new live
+point-cloud acceptance result is claimed. Launch integration and runtime checks
+will form the next commit checkpoint after the scan settings are agreed.
+
+
+## Component 4C — mounted acquisition, November 18, 2026
+
+The user approved the proposed scan defaults. `config/sensors/lidar.yaml` now
+supplies 180 × 11 samples, horizontal ±π, vertical ±π/4, 0.05–20 m range,
+11 Hz requested rate, and no noise. This is a conventional grid simulation,
+not a reproduction of the Unitree L1 scan pattern. The range remains provisional
+until the physical PM/RM variant is identified.
+
+Enabling LiDAR now adds the sensor to the mounted model, generates a temporary
+world with the Ogre2 Sensors system, and starts the official one-way bridge.
+The GUI keeps the existing renderer; only the enabled sensor server selects
+Ogre2. The checked-in world remains unchanged, and launch removes its temporary
+world when Gazebo exits. Default `enabled: false` retains the sensor-free model.
+
+The one-shot `scripts/checks/check_lidar.py` subscriber waits for a cloud with
+finite XYZ, valid layout, `lidar_link`, and a timestamp consistent with the
+simulation clock. It then exits; it never processes or republishes data. Failure
+to become ready within 60 wall seconds stops launch. This deadline is a startup
+check, not a performance target. Unexpected bridge exit also stops launch.
+
+### Review commands
+
+Run in the devcontainer, from the repository root:
+
+```bash
+source /etc/rover/ros-env.sh
+ros2 launch Rover/launch/simulation/view_rover_launch.py lidar_enabled:=true
+```
+
+Wait for `LiDAR ready: /lidar/points`. In another sourced terminal:
+
+```bash
+ros2 topic info /lidar/points --verbose --no-daemon --spin-time 3
+ros2 run tf2_ros tf2_echo base_link lidar_link
+```
+
+Stop the view launch with Ctrl+C before testing scripted driving:
+
+```bash
+ros2 launch Rover/launch/cnc_sim_launch.py input_mode:=scripted lidar_enabled:=true
+```
+
+Expected behavior: forward/reverse motion and turns, then zero commands and
+stopped wheels, with clouds continuing throughout. Ctrl+C stops the simulation.
+For a manual RViz check, run `rviz2 --ros-args -p use_sim_time:=true`, set Fixed
+Frame to `base_link`, and add RobotModel, TF, and PointCloud2 `/lidar/points`.
+Set the cloud display Reliability to Best Effort and Durability to Volatile.
+Use `/robot_description` for RobotModel, with Transient Local durability.
+Human visual confirmation is still pending.
+
+### Results at this commit checkpoint
+
+- **PASS:** 29 sensor pytest checks, including YAML scan propagation, invalid
+  scan rejection, enabled/disabled model preservation, world preservation,
+  bridge configuration, and malformed/all-invalid cloud readiness rejection.
+- **PASS:** integrated Xacro expands; `gz sdf -p` followed by `gz sdf -k` reports
+  `Valid.`. The converter warns about the custom `gz_frame_id` extension but
+  preserves it; the actual ROS frame is confirmed below.
+- **PASS:** mounted scripted C&C produced 371 observed clouds, each 180 × 11,
+  63,360 bytes, point stride 32 and row stride 5,760. Frame was `lidar_link`;
+  fields were x/y/z/intensity FLOAT32 and ring UINT16. Finite returns ranged
+  from 900 to 970 per cloud; invalid returns remain present.
+- **PASS:** approved static transforms were present. Both controllers were
+  active, requests and outputs reached ±0.30 m/s and ±0.75 rad/s, and the last
+  20 observed requests/outputs were zero. Final wheel speeds were below
+  `1.2e-17` rad/s. Launch and all child processes exited cleanly.
+- **MEASURED:** C&C cloud rate was 9.374 Hz wall time / 11.111 Hz simulation
+  time; observed clock RTF was 0.835. These include GUI and observer overhead
+  and are a smoke measurement, not the final controlled performance comparison.
+- **INITIAL PROBE FAILED:** the first daemon-backed QoS CLI call returned unknown
+  topic despite successful cloud reception and a daemon-free topic list showing
+  `/lidar/points`. Its failure is preserved in `cnc-qos.txt`.
+
+- **PASS on daemon-free retry:** view-only launch exposed exactly one
+  `/lidar/points` publisher with Best Effort / Volatile QoS. CLI history/depth
+  remained UNKNOWN; depth 5 is configuration evidence, not graph confirmation.
+  The observer received 233 clouds, with 900 finite returns each, at 9.234 Hz
+  wall time / 11.112 Hz simulation time, observed RTF 0.821.
+- **FAIL, shutdown remains unresolved:** view-only acquisition ran successfully,
+  but its LiDAR bridge exited with code -6 during Ctrl+C shutdown. The other
+  processes exited cleanly. The launch parent returned zero despite this child
+  failure; parent exit status alone is insufficient acceptance evidence. This
+  reproduces the prior bridge-abort category; its cause is not established.
+
+Evidence: `Rover/artifacts/lidar-m1-acquisition/` (ignored local artifacts).
+Shutdown reliability is the next component before full milestone acceptance.
+
+Still pending for full Milestone 1 acceptance: mounted native/ROS byte-and-stamp
+comparison with two consumers, controlled CPU/RSS/RTF comparison, live changed-YAML
+propagation, repeated lifecycle/failure checks, default-launch runtime regression,
+and human RViz/keyboard review. This component is a commit checkpoint, not a claim
+that all milestone acceptance criteria are complete.
+
+## Lifecycle investigation — November 18, 2026
+
+Acquisition commit `e818070` is now the baseline. The installed bridge is
+`1.0.24-1noble.20260921.043401`. Refreshing package metadata and running an APT
+simulation found `1.0.25-1noble.20261105.201232`; upgrading it would change only
+`ros-jazzy-ros-gz-bridge`, with no additions or removals. No package upgrade has
+been applied at this checkpoint; the shared-dependency change awaits the user's
+answer.
+
+The official [Jazzy changelog](https://github.com/gazebosim/ros_gz/blob/jazzy/ros_gz_bridge/CHANGELOG.rst)
+records an ownership-cycle fix in 1.0.25. The related
+[upstream issue](https://github.com/gazebosim/ros_gz/issues/951) describes bridge
+objects surviving into middleware teardown and intermittent shutdown crashes.
+This is a candidate explanation, not an established diagnosis of our allocator
+and mutex failures. A separate explicit-shutdown fix was subsequently
+[backported to Jazzy](https://github.com/gazebosim/ros_gz/pull/991); do not assume
+all later fixes are included in the 1.0.25 package.
+
+`tests/sensors/test_lidar_lifecycle.py` adds six opt-in real launch checks:
+three enabled view launches, scripted C&C startup/shutdown, bridge SIGTERM causing
+whole-launch shutdown, and default-disabled startup/shutdown. Each requires
+clean child exits, absence of escalation, no surviving recorded child PIDs,
+and removal of the enabled launch's temporary world directory. Tests are serial;
+they use ROS domain 186 and separate Gazebo partitions. They require a working
+display and built `rover_control` package.
+
+```bash
+source /etc/rover/ros-env.sh
+ROVER_LIDAR_RUNTIME_TESTS=1 python3 -m pytest Rover/tests/sensors/test_lidar_lifecycle.py -v
+```
+
+Normal `python3 -m pytest Rover/tests/sensors -q` skips these expensive runtime
+tests. Initial verification reported 29 passed / 6 skipped.
+
+Three initial quick shutdown trials passed on unmodified 1.0.24. These do not
+invalidate the earlier longer-run crash. An expanded trial had a test-instrumentation
+error: `/proc` arguments did not retain the temporary-world path after Gazebo
+rewrote its process title. The corrected harness gives each launch a private
+`TMPDIR` and checks that directory directly. Those instrumentation failures are
+not counted as rover failures or acceptance passes.
+
+The expanded trial also exposed a distinct early-interruption issue: stopping
+the default launch immediately after spawn can stop the robot description
+publisher while `gz_ros2_control` is still initializing. Gazebo then remained in
+its initialization wait and required SIGKILL escalation. The ready-state test
+now waits for controller-manager initialization; early-interruption robustness
+remains an explicit unresolved case, not a passing result.
+
+Local evidence: `Rover/artifacts/lidar-m1-lifecycle/`, including the failed
+instrumentation/early-interruption run under `before-full/`.
+
+The corrected suite passed **6/6** on the unchanged 1.0.24 package in 31.42 s
+(`before-corrected/`). These are ready-state smoke checks, not a resolution of
+the intermittent crash or the early-interruption failure. C&C coverage here ends
+after its scripted source starts; the earlier acquisition test supplies the
+full motion-and-stop evidence. Package-update validation remains pending.
+
+
+## Approved bridge update — November 18, 2026
+
+The user approved the update. APT upgraded only `ros-jazzy-ros-gz-bridge` from
+`1.0.24-1noble.20260921.043401` to `1.0.25-1noble.20261105.201232` in the existing
+ARM64 devcontainer; no packages were added or removed. The initial execution
+request timed out in automatic approval review before execution; its authorized
+retry completed successfully.
+
+`.devcontainer/Dockerfile` now checks that the installed bridge is at least
+1.0.25 before completing the image build. The check permits newer official
+versions and works across architectures; it does not pin the ARM64 build suffix.
+A full image rebuild has not been performed in this validation session.
+
+Team members who run the simulation should pull this change and rebuild their
+devcontainers, or update just the bridge in their existing container. Merely
+pulling Git changes or reopening a container does not upgrade installed packages.
+Instructions are in [the devcontainer quickstart](devcontainer_quickstart.md#lidar-bridge-update-november-2026).
+People only editing/reviewing code do not need a container update for that work.
+
+The lifecycle suite now adds a seventh case: leave the view simulation running
+for 30 seconds after cloud readiness, then check shutdown and temporary-world
+cleanup. This complements the three quick view trials and prior motion evidence.
+
+**PASS:** all 36 sensor tests (29 configuration/readiness checks plus seven live
+lifecycle cases) passed in 67.05 seconds on bridge 1.0.25. Every recorded launch
+child exited cleanly, and temporary sensor-world directories were removed.
+The Dockerfile's version comparison accepts the installed package and rejects
+1.0.24. Evidence is under `Rover/artifacts/lidar-m1-lifecycle/after-update/`.
+
+The shutdown abort did not reproduce in these trials. Because the old package
+also passed quick trials, this result does not prove the intermittent failure
+is eliminated. The separate early-startup interruption case remains unresolved.
+Full milestone data-equivalence, performance, and human visual acceptance remain
+pending as listed above.
+
+## Early-startup shutdown — November 18, 2026
+
+The original default-launch failure was reproduced: interrupting immediately
+after spawn stopped the description publisher before controller initialization
+completed, leaving the server waiting until SIGKILL. Keeping that publisher alive
+removed this dependency failure but exposed a second problem in the combined
+Gazebo command's GUI/server shutdown. Increasing its deadline alone was not
+sufficient: the wrapper still force-killed its GUI. Failed trials remain under
+`Rover/artifacts/lidar-m1-lifecycle/early-*`; their successful parent exit statuses
+are not counted as clean child shutdown.
+
+The launch now supervises the Gazebo GUI and server separately and shuts them
+down in dependency order: **GUI, then server, then robot description publisher**.
+The GUI may miss a termination request while loading its event loop, so launch
+retries graceful SIGTERM every 0.25 seconds until it exits. Existing bounded
+SIGTERM/SIGKILL fallback remains enabled. The server waits at most 18 seconds for
+the GUI, and the publisher waits at most 35 seconds for the server before its own
+normal shutdown begins. These are failure bounds, not startup delays.
+
+A small exec helper puts those three processes outside the terminal's Ctrl+C
+process group while preserving each PID. Launch then delivers their signals in
+order. The callbacks use Jazzy's protected `ExecuteLocal._shutdown_process`
+hook; keep the real lifecycle tests when upgrading ROS launch.
+
+Readiness starts alongside the bridge, so it is not starting a Python interpreter
+at the model-spawn interruption point. It handles cancellation during imports
+and ROS startup without claiming a valid cloud. C&C's controller-activation
+callback now checks whether launch is shutting down before starting command
+sources. Neither the gateway nor its command contracts change.
+
+The test harness now checks escalation case-insensitively (including Gazebo's
+own `Escalating to SIGKILL`), uses separate ROS domains 180–190, and includes
+four early cases: default-disabled, LiDAR-enabled, C&C, and a pseudoterminal
+Ctrl+C that exercises interactive signal delivery. All four passed in 10.06 s
+under `early-full-order/` before the full regression run.
+
+During investigation, a stale display cookie caused a separate GUI authentication
+failure. The existing host display-preparation script restored it. A server left
+by that failed combined-wrapper trial was identified by its test-specific Gazebo
+partition and stopped; it had contaminated a later controller-service probe.
+Those trials are excluded from acceptance evidence.
+
+**Full-regression result: 39 passed, 1 failed in 87.31 s.** The early C&C case
+still intermittently strands the GUI during startup; the 15-second escalation
+path ended it with SIGKILL. Server and description publisher then exited normally.
+Thus the initial four early-case passes do **not** establish reliable clean early
+shutdown. Evidence: `final-ordered-shutdown/`. The strict failure is retained;
+it is not marked xfail or weakened into a pass.
+
+On 2026-11-19, the user accepted documenting this remaining GUI limitation and
+continuing LiDAR validation. The shutdown-order changes remain available for
+review and commit; reliable clean shutdown during GUI startup is still unmet.
+No further package changes have been made for this investigation.
+
+The independent full scripted-driving regression passed with the candidate:
+376 clouds in `lidar_link` (180 × 11; 63,360 bytes), both controllers active,
+requests/outputs reaching ±0.30 m/s and ±0.75 rad/s, and the final 20 commands
+zero. Final wheel speeds were below `3.3e-15` rad/s. The observed cloud rates
+were 9.360 Hz wall / 11.111 Hz simulation time; observed RTF was 0.833. All child
+processes exited cleanly, and a process scan found no remaining simulator or
+rover processes. Evidence: `Rover/artifacts/lidar-m1-shutdown/`.
+
+That run logged one initial stale/invalid/future-stamp rejection, a controller
+command timeout, and a zero-timestamp warning. Motion and final stopping passed;
+this does not establish startup command-timing equivalence or resolve the
+separate early GUI interruption failure.
+
+### Mounted native/ROS equivalence — 2026-11-19
+
+Added `Rover/scripts/checks/check_lidar_equivalence.py`, a subscriber-only check
+that starts one Gazebo observer and two independent ROS subscriber processes.
+It compares acquisition timestamps, frame, field names/types/offsets/counts,
+dimensions, strides, endianness, density flag, byte length, and SHA-256 of the
+entire payload. Thus invalid returns, padding, intensity, and ring bytes are
+included without filtering. Gazebo and ROS datatype enum numbers differ; the
+check compares their type names. An initial checker run incorrectly compared
+numeric enum values; its evidence is retained in `initial-enum-check/`.
+
+Run with a LiDAR-enabled production launch already running, from another sourced
+devcontainer terminal with the same ROS domain and Gazebo partition:
+
+```bash
+python3 Rover/scripts/checks/check_lidar_equivalence.py /tmp/lidar-equivalence
+```
+
+The default capture lasts 30 wall seconds per observer. Discovery and exit edges
+are excluded by comparing only the intersection of their timestamp ranges.
+Inside that window, missing or extra ROS stamps fail the check, as do differing
+clouds. At least 100 common clouds spanning 10 simulation seconds are required.
+Best-effort QoS can legitimately lose samples under load; this strict check
+reports such loss rather than hiding it.
+
+**Mounted production view-launch result: PASS.** Three distinct observer PIDs
+captured 287 native / 275 ROS-1 / 287 ROS-2 clouds overall. All three captured
+exactly **271 clouds in the common 24.3 simulation-second window**, with zero
+missing/extra stamps or metadata/payload mismatches. Clouds were 180 × 11,
+63,360 bytes, `lidar_link`, little-endian, non-dense; fields were XYZ and intensity
+FLOAT32 plus ring UINT16. Evidence is in the ignored local directory
+`Rover/artifacts/lidar-m1-equivalence/` (`summary.json`, three captures, launch log).
+All launched children exited cleanly; a process check found no remaining
+simulator, bridge, description publisher, or observer processes.
+
+The existing mount/acquisition checks also passed: **29 tests in 0.43 s**.
+A direct check using real Gazebo/ROS message classes confirmed datatype
+normalization and detection of an altered payload. This validates delivery and
+preservation for this run, not guaranteed lossless best-effort transport.
+Controlled mounted performance comparison, live configuration propagation,
+and RViz/human visual acceptance remain separate pending items. The earlier
+startup GUI shutdown limitation remains open.
+
+### User verification after container rebuild — 2026-11-19
+
+The user reported successful acquisition readiness in the rebuilt container:
+finite XYZ, `lidar_link`, valid layout, and simulation clock. They then confirmed
+that RViz's PointCloud2 status was good and points were visible, and that the
+RobotModel appeared. Ground alignment/orientation was not explicitly confirmed.
+During the scripted C&C run, they confirmed both rover motion/final stopping in
+Gazebo and continued PointCloud2 display with good status in RViz.
+
+The user also ran the equivalence checker and supplied its passing summary.
+Three independent observer PIDs captured 275 native / 263 ROS-1 / 276 ROS-2
+clouds overall. In the common **23.636 simulation-second window**, all three
+captured **261 matching clouds**, with no metadata/payload mismatches or
+missing/extra ROS stamps. The example cloud was `lidar_link`, 180 × 11,
+63,360 bytes, with XYZ/intensity FLOAT32 and ring UINT16, little-endian and
+non-dense. Different overall totals include discovery/capture edges outside
+the comparison window and are not used as evidence of dropped clouds within it.
+These are user-reported observations and supplied output, not an additional
+agent-operated run.
+
+For configuration propagation, the user made a temporary YAML copy with
+`scan.horizontal_samples: 90`, launched with `lidar_config:=/tmp/lidar-test.yaml`,
+and reported `/lidar/points` width **90**. This confirms that horizontal sample
+configuration propagates through YAML, launch/Xacro, Gazebo, and the bridge.
+Other settings were not individually varied in this manual check. The
+repository's configuration remains at 180 horizontal samples. Controlled mounted
+performance comparison remains pending; startup GUI shutdown remains a known
+limitation.
+
+The user then relaunched without the temporary configuration and confirmed that
+the cloud width returned to **180**. Default restoration is verified.
+
+### Reproducible mounted performance measurement
+
+`Rover/scripts/checks/check_lidar_performance.py` attaches to exactly one running
+view-only rover launch. It publishes nothing, starts/stops no simulator, and uses
+Linux `/proc` with the existing ROS Python packages (no added dependency).
+It waits five wall seconds for discovery/warmup and measures for 30 wall seconds.
+It checks that the expected simulator processes and LiDAR mode are present and
+that the process tree remains stable during capture.
+
+For a comparison, close RViz and keep the rover stationary, the Gazebo camera
+view the same, and other workload comparable in both runs. With the default
+LiDAR-enabled view launch running:
+
+```bash
+python3 Rover/scripts/checks/check_lidar_performance.py enabled /tmp/lidar-enabled-performance.json
+```
+
+Stop that simulator, relaunch the same view launch with `lidar_enabled:=false`,
+and repeat:
+
+```bash
+python3 Rover/scripts/checks/check_lidar_performance.py disabled /tmp/lidar-disabled-performance.json
+```
+
+Each JSON file retains the summary, process commands/PIDs, CPU/RSS samples,
+clock samples, and cloud arrival/acquisition samples. CPU is measured from
+process user/system time: 100% means one logical CPU, so totals may exceed 100%.
+RSS is summed resident memory and can count shared pages more than once.
+Server, GUI, description publisher, clock bridge, LiDAR bridge, and other launch
+children are reported separately. The observer and RViz are outside the process
+totals, though running them can still affect machine load. RTF is advancing
+`/clock` time divided by monotonic wall time. Cloud rates and point throughput
+include all organized cloud entries, including invalid returns; they do not
+measure only finite hits. Maximum acquisition-stamp gap is reported without
+asserting a dropped-publication count. There are no invented performance
+pass/fail thresholds.
+
+A three-second enabled-mode smoke check with two-second warmup succeeded in the
+rebuilt container while the user's simulator/RViz were running. This verified
+the instrument, not a controlled performance comparison.
+
+### User-supplied paired performance results — 2026-11-19
+
+The user ran the same checker for 30 wall seconds with LiDAR enabled and then
+disabled after restoring the default 180-column configuration. The procedure
+specified closed RViz, a stationary view-only rover, and the same camera view.
+These are single sequential runs, not repeated trials or an isolated causal
+benchmark. The results below come from the summaries supplied by the user.
+
+| Measurement | LiDAR disabled | LiDAR enabled |
+| --- | ---: | ---: |
+| Capture duration, wall seconds | 30.001 | 30.000 |
+| Simulation real-time factor | 0.8895 | 0.8746 |
+| Summed mean RSS, MiB | 694.79 | 1,002.69 |
+| Summed mean CPU, percent of one logical CPU | 292.32 | 287.27 |
+| Gazebo server mean CPU, same units | 25.33 | 31.97 |
+| Gazebo GUI mean CPU, same units | 260.05 | 244.00 |
+| LiDAR bridge mean CPU, same units | absent | 3.73 |
+| Gazebo server mean RSS, MiB | 181.38 | 433.25 |
+| LiDAR bridge mean RSS, MiB | absent | 51.32 |
+| Received clouds | 0 | 289 |
+| Cloud rate per wall second | not applicable | 9.619 |
+| Cloud rate per simulation second | not applicable | 11.000 |
+| Entries per cloud, including invalid returns | not applicable | 1,980 |
+| Entries per wall second | not applicable | 19,045 |
+| Entries per simulation second | not applicable | 21,781 |
+
+Observed summed RSS increased **307.90 MiB**. RTF decreased by 0.0149,
+equivalent to 1.49 percentage points of real-time speed (about 1.67% relative).
+Gazebo server CPU increased by 6.63 percentage points of one core; the LiDAR
+bridge used another 3.73. GUI CPU varied by roughly 16.05 points in the opposite
+direction, making overall CPU slightly lower in the enabled run. This is not
+evidence that enabling LiDAR saves CPU. Summed RSS includes shared-page double
+counting and the observed memory difference includes both the sensor/rendering
+setup and bridge.
+
+The enabled cloud frame was `lidar_link`; maximum observed acquisition-stamp gap
+was 0.091 simulation seconds. This does not independently prove a zero loss or
+latency guarantee. No clouds were observed in disabled mode, as expected. The
+user's capture files were `/tmp/lidar-enabled-performance.json` and
+`/tmp/lidar-disabled-performance.json` inside their container; those temporary
+files are not committed evidence. The supplied summaries are recorded here.
+
+Initial mounted performance reporting is complete. No performance acceptance
+threshold has been set, so these figures are reported rather than labelled a
+performance pass/fail. The startup GUI shutdown limitation remains open, and
+ground alignment/orientation still needs explicit visual confirmation before
+claiming that part of the visual acceptance checklist.
+
+### Inspecting decoded points
+
+`PointCloud2.data` is a packed byte buffer rather than a YAML list of XYZ
+objects. The field definitions specify how to interpret each point's bytes.
+The ROS CLI's `--no-arr` option deliberately hides the payload array. To inspect
+actual point coordinates from a running LiDAR-enabled simulation:
+
+```bash
+python3 Rover/scripts/checks/inspect_lidar_points.py
+# Print every finite XYZ hit from one cloud:
+python3 Rover/scripts/checks/inspect_lidar_points.py --limit 0
+```
+
+This subscriber uses the installed `sensor_msgs_py.point_cloud2.read_points_list`
+decoder. It prints frame, acquisition time, entry/finite/invalid counts, and
+XYZ coordinates in metres. It waits at most 15 seconds for one message and then
+exits. Invalid entries are omitted only from this terminal display; the topic's
+data is not changed or republished. Consumers can decode other fields or retain
+invalid entries according to their own needs. An initial live decoding check
+received 1,980 entries, including 900 finite hits, and printed actual XYZ values.
