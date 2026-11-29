@@ -49,7 +49,7 @@ Use existing build tools and tests; don't hide failures, weaken assertions to pa
        +--------- stable ROS interfaces -------------+
                       |
  /lidar/points --> [sim-only compatibility conversion IF needed] --+
- /imu/data_raw -----------------------------------------------------+--> Point-LIO
+ /imu/data ---------------------------------------------------------+--> Point-LIO
                                                                          | tightly coupled
                                                                          | Kalman estimation
                                                                          | bounded local geometry
@@ -92,23 +92,25 @@ Build/source workspace as required by current setup. Run existing IMU and LiDAR 
 | Interface | Contract |
 |---|---|
 | LiDAR | `/lidar/points`, `sensor_msgs/msg/PointCloud2`, `lidar_link` |
-| IMU | `/imu/data_raw`, `sensor_msgs/msg/Imu`, `imu_link` |
+| IMU | `/imu/data`, `sensor_msgs/msg/Imu`, `imu_link` |
 | IMU gyro | raw three-axis angular velocity, rad/s |
-| IMU accelerometer | specific force in m/s², gravity retained; upright stationary +9.81 m/s² on Z |
-| IMU orientation | not required; if unavailable mark orientation covariance first element -1 |
-| IMU frequency | configurable; 200 Hz provisional target (100–200 Hz or higher as supported/required) |
-| Covariance | appropriate measured/configured values, ROS zero covariance means unknown for Imu; do not fabricate certainty |
-| Time | acquisition timestamp in common ROS time domain, preserve header |
+| IMU accelerometer | specific force in m/s², gravity retained. The flat simulation world yields +9.8 m/s² on Z when upright and stationary. |
+| IMU orientation | Gazebo publishes a quaternion. A physical driver may omit orientation by setting the first orientation covariance entry to -1. |
+| IMU frequency | 100 Hz simulation default, configurable in `Rover/config/sensors/imu.yaml` |
+| IMU mount | Simulation defaults to the `base_link` origin with zero relative rotation. Mounting stays configurable. Derive estimator extrinsics from the robot model. |
+| Simulated noise | Zero injected IMU gyro, IMU acceleration, and LiDAR range noise at this stage |
+| IMU covariance | Current simulation publishes all zeros, which ROS interprets as unknown. Verify Point-LIO noise settings separately. |
+| Time | Preserve acquisition timestamps. Simulated sensors use the shared Gazebo ROS `/clock`. |
 | Axes | right-handed ROS conventions, data expressed in actual named frame |
 | QoS | retain LiDAR SENSOR_DATA, initial IMU SENSOR_DATA; verify actual offered/requested reliability and queue depth |
 
-Existing LiDAR baseline: `gpu_lidar`, 11 Hz nominal, 180 horizontal × 11 vertical samples (1980 nominal points/cloud), provisional 20 m range, raw XYZ/intensity/ring fields, Gazebo `/lidar/scan/points` bridged to `/lidar/points`, opt-in launch. Recheck runtime fields and settings. Preserve raw cloud for other consumers. Do not create a generic sensor wrapper or duplicate teammate acquisition tests. One source per sensor topic per run. Point-LIO handles asynchronous rates; exact timestamp equality between LiDAR and IMU is unnecessary.
+Existing LiDAR baseline: `gpu_lidar`, 11 Hz nominal and configurable, 180 horizontal × 11 vertical samples (1980 nominal points/cloud), provisional 20 m range, raw XYZ/intensity/ring fields, Gazebo `/lidar/scan/points` bridged to `/lidar/points`, opt-in launch. Recheck runtime fields and settings. Preserve raw cloud for other consumers. Do not create a generic sensor wrapper or duplicate teammate acquisition tests. One source per sensor topic per run. Point-LIO handles asynchronous rates; exact timestamp equality between LiDAR and IMU is unnecessary.
 
 Verify subscriber QoS: a reliable-only subscriber cannot connect to a best-effort publisher. Prefer appropriate native subscription settings; measure drops and gaps; don't assume QoS depth or loss is harmless. Enable sensors explicitly in localization simulation bringup while preserving existing C&C and LiDAR modes. Any necessary deviation from the agreed topic contract must be reported for approval.
 
 ### A acceptance tests
 
-Both sensors publish simultaneously; actual schema, frames, finite measurements, gravity/rotation signs, acquisition stamp ordering/coverage, configurable rates, QoS compatibility and TF are verified. Validate reasonable rate tolerance accounting for simulation time. Run existing C&C and LiDAR regression checks. Example probes (adapt to repo): `ros2 topic info /imu/data_raw -v`, `ros2 topic hz /imu/data_raw`, `ros2 topic echo /imu/data_raw --once`, corresponding LiDAR probes, `ros2 run tf2_ros tf2_echo base_link imu_link`. Use a bounded programmatic subscriber for repeatable tests. STOP with results.
+Both sensors publish simultaneously; actual schema, frames, finite measurements, gravity/rotation signs, acquisition stamp ordering/coverage, configurable rates, QoS compatibility and TF are verified. Validate reasonable rate tolerance accounting for simulation time. Run existing C&C and LiDAR regression checks. Example probes (adapt to repo): `ros2 topic info /imu/data -v`, `ros2 topic hz /imu/data`, `ros2 topic echo /imu/data --once`, corresponding LiDAR probes, `ros2 run tf2_ros tf2_echo base_link imu_link`. Use a bounded programmatic subscriber for repeatable tests. STOP with results.
 
 ## 3. Component B — Point-LIO selection and LiDAR input compatibility
 
@@ -190,6 +192,8 @@ Startup: start sensor/TF processes, verify actual fresh data and transforms, sta
 
 Failure characterization only: missing sensors, stale output, malformed data, process failure, clock reset, overload. Independent sensor publishers and wheel odom must remain functional; don't publish stale pose as fresh. No automatic source switching/recovery or runtime mission policy yet. Never infer safe autonomous navigation merely because another sensor remains healthy.
 
+The launch manager owns sensor bridge failure containment. A0 showed that an IMU bridge exit shuts down Gazebo, LiDAR, and `/clock` in the shared simulation launch. Resolve this coupling in the launch manager work. Verify that ROS simulation time and healthy sensor streams continue after either bridge exits, and that localization reports itself unavailable when a required stream is lost.
+
 Tests: reproducible build, actual initialization and bounded timeouts, stationary/straight/turn motion, native output validity, configurable settings, replay with no Gazebo when available, resource/rate measurements, pending C checks; regression of existing C&C/LiDAR/IMU. Report unverified Pi performance distinctly. STOP before E.
 
 ## 6. Component E — Canonical odometry and TF management
@@ -262,7 +266,7 @@ Hard functional gates: successful initialization within agreed timeout, finite/n
 
 ### G4 — rosbag2 record/replay
 
-Record selectively: raw `/lidar/points`, `/imu/data_raw`, converted cloud if present, wheel odom, native LIO output if distinct, `/odom`, ground truth, `/tf`, `/tf_static`, `/clock`, actual command topics and available diagnostics. Record config, dependency commits, world/scenario parameters, platform and QoS alongside bags. Replay sensor inputs offline without Gazebo or live sensor sources; recreate necessary static transforms and use a single clock source; do not replay recorded estimator output or dynamic TF into same namespace as active estimator. Use truth only for offline scoring. Verify replay produces valid comparable results (tolerance, not bitwise identity). Keep large bags/results under ignored artifact paths or agreed external storage, not Git.
+Record selectively: raw `/lidar/points`, `/imu/data`, converted cloud if present, wheel odom, native LIO output if distinct, `/odom`, ground truth, `/tf`, `/tf_static`, `/clock`, actual command topics and available diagnostics. Record config, dependency commits, world/scenario parameters, platform and QoS alongside bags. Replay sensor inputs offline without Gazebo or live sensor sources; recreate necessary static transforms and use a single clock source; do not replay recorded estimator output or dynamic TF into same namespace as active estimator. Use truth only for offline scoring. Verify replay produces valid comparable results (tolerance, not bitwise identity). Keep large bags/results under ignored artifact paths or agreed external storage, not Git.
 
 ### G5 — Failure characterization (not fallback implementation)
 

@@ -1,0 +1,46 @@
+Subject: Reject Point-LIO scans with regressing LiDAR timestamps
+
+Upstream-base: a8e2d0d5090af97ead8dd4fac3d37cf3dbb33ff7
+
+Keep fractional seconds in the previous LiDAR timestamp so a scan
+older than the last accepted scan is dropped even within the same second.
+
+diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
+--- a/src/laserMapping.cpp
++++ b/src/laserMapping.cpp
+@@ -200,17 +200,17 @@
+ void standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::SharedPtr msg) {
+     mtx_buffer.lock();
+     scan_count++;
+     double preprocess_start_time = omp_get_wtime();
+-    if (get_time_sec(msg->header.stamp) < last_timestamp_lidar) {
+-        RCLCPP_ERROR(logger, "lidar loop back, clear buffer");
+-        // lidar_buffer.shrink_to_fit();
++    const double scan_time = get_time_sec(msg->header.stamp);
++    if (scan_time < last_timestamp_lidar) {
++        RCLCPP_ERROR(logger, "lidar loop back, dropping scan");
+ 
+         mtx_buffer.unlock();
+         sig_buffer.notify_all();
+         return;
+     }
+ 
+-    last_timestamp_lidar = msg->header.stamp.sec;
++    last_timestamp_lidar = scan_time;
+ 
+     PointCloudXYZI::Ptr ptr(new PointCloudXYZI());
+     PointCloudXYZI::Ptr ptr_div(new PointCloudXYZI());
+@@ -240,11 +240,11 @@
+         }
+     } else if (con_frame) {
+         if (frame_ct == 0) {
+-            time_con = last_timestamp_lidar; //get_time_sec(msg->header.stamp);
++            time_con = msg->header.stamp.sec;
+         }
+         if (frame_ct < con_frame_num) {
+             for (int i = 0; i < ptr->size(); i++) {
+-                ptr->points[i].curvature += (last_timestamp_lidar - time_con) * 1000;
++                ptr->points[i].curvature += (msg->header.stamp.sec - time_con) * 1000;
+                 ptr_con->push_back(ptr->points[i]);
+             }
+             frame_ct++;
