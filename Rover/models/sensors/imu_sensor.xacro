@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:macro name="imu_sensor" params="update_rate angular_velocity_noise linear_acceleration_noise">
+    <gazebo reference="imu_link">
+      <sensor name="imu_sensor" type="imu">
+        <always_on>true</always_on>
+        <update_rate>${update_rate}</update_rate>
+        <topic>/imu/data</topic>
+        <gz_frame_id>imu_link</gz_frame_id>
+        <xacro:if value="${angular_velocity_noise > 0 or linear_acceleration_noise > 0}">
+          <imu>
+            <angular_velocity>
+              <xacro:if value="${angular_velocity_noise > 0}">
+                <x><noise type="gaussian"><mean>0</mean><stddev>${angular_velocity_noise}</stddev></noise></x>
+                <y><noise type="gaussian"><mean>0</mean><stddev>${angular_velocity_noise}</stddev></noise></y>
+                <z><noise type="gaussian"><mean>0</mean><stddev>${angular_velocity_noise}</stddev></noise></z>
+              </xacro:if>
+            </angular_velocity>
+            <linear_acceleration>
+              <xacro:if value="${linear_acceleration_noise > 0}">
+                <x><noise type="gaussian"><mean>0</mean><stddev>${linear_acceleration_noise}</stddev></noise></x>
+                <y><noise type="gaussian"><mean>0</mean><stddev>${linear_acceleration_noise}</stddev></noise></y>
+                <z><noise type="gaussian"><mean>0</mean><stddev>${linear_acceleration_noise}</stddev></noise></z>
+              </xacro:if>
+            </linear_acceleration>
+          </imu>
+        </xacro:if>
+      </sensor>
+    </gazebo>
+  </xacro:macro>
+</robot>
