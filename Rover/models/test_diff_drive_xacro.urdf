@@ -6,11 +6,14 @@
   <xacro:property name="working_directory" value="$(cwd)"/>
   <xacro:arg name="controller_config" default="${config_source_path if config_source_path.startswith('/') else working_directory + '/' + config_source_path}"/>
 
-  <!-- Launch supplies all mount values from config/sensors/lidar.yaml.
-       Enabling without those mappings fails instead of creating invalid geometry. -->
+  <!-- Launch supplies sensor values from the central sensor configurations.
+       Enabling a sensor without its mappings fails instead of using guessed values. -->
   <xacro:arg name="lidar_enabled" default="false"/>
+  <xacro:arg name="imu_enabled" default="false"/>
   <xacro:include filename="sensors/lidar_mount.xacro"/>
   <xacro:include filename="sensors/lidar_sensor.xacro"/>
+  <xacro:include filename="sensors/imu_mount.xacro"/>
+  <xacro:include filename="sensors/imu_sensor.xacro"/>
 
   <!-- Placeholder dimensions and masses: see docs/rover_docs/tracked_model.md. -->
   <xacro:property name="body_length" value="0.200"/>
@@ -160,6 +163,22 @@
       range_max="${float('$(arg lidar_scan_range_max_m)')}"
       update_rate="${float('$(arg lidar_scan_update_rate_hz)')}"
       noise_stddev="${float('$(arg lidar_scan_noise_stddev_m)')}"
+    />
+  </xacro:if>
+
+  <xacro:if value="$(arg imu_enabled)">
+    <xacro:imu_mount
+      x="${float('$(arg imu_mount_x_m)')}"
+      y="${float('$(arg imu_mount_y_m)')}"
+      z="${float('$(arg imu_mount_z_m)')}"
+      roll="${float('$(arg imu_mount_roll_rad)')}"
+      pitch="${float('$(arg imu_mount_pitch_rad)')}"
+      yaw="${float('$(arg imu_mount_yaw_rad)')}"
+    />
+    <xacro:imu_sensor
+      update_rate="${float('$(arg imu_sensor_update_rate_hz)')}"
+      angular_velocity_noise="${float('$(arg imu_sensor_angular_velocity_noise_stddev_rad_s)')}"
+      linear_acceleration_noise="${float('$(arg imu_sensor_linear_acceleration_noise_stddev_m_s2)')}"
     />
   </xacro:if>
 

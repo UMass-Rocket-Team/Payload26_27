@@ -145,13 +145,52 @@ def lidar_mount_mappings(config_path, enabled="config"):
     return mappings
 
 
+def imu_sensor_mappings(config_path, enabled="config"):
+    """Read the authoritative IMU mount and sensor settings."""
+    with open(config_path, encoding="utf-8") as stream:
+        config = yaml.safe_load(stream)
+    expected = {
+        "mount": ("x_m", "y_m", "z_m", "roll_rad", "pitch_rad", "yaw_rad"),
+        "sensor": ("update_rate_hz", "angular_velocity_noise_stddev_rad_s",
+                   "linear_acceleration_noise_stddev_m_s2"),
+    }
+    if not isinstance(config, dict) or set(config) != {"enabled", *expected}:
+        raise ValueError("IMU configuration requires enabled, mount, and sensor")
+    if type(config["enabled"]) is not bool:
+        raise ValueError("IMU enabled must be a YAML boolean")
+    if enabled not in ("config", "true", "false"):
+        raise ValueError("imu_enabled must be config, true, or false")
+    active = config["enabled"] if enabled == "config" else enabled == "true"
+    mappings = {"imu_enabled": str(active).lower()}
+    for section, keys in expected.items():
+        values = config[section]
+        if not isinstance(values, dict) or set(values) != set(keys):
+            raise ValueError(f"Invalid IMU {section} keys; expected {keys}")
+        for key in keys:
+            value = values[key]
+            if type(value) not in (int, float) or not math.isfinite(value):
+                raise ValueError(f"IMU {section}.{key} must be a finite number")
+            if section == "sensor" and key == "update_rate_hz" and value <= 0:
+                raise ValueError("IMU update rate must be positive")
+            if section == "sensor" and key != "update_rate_hz" and value < 0:
+                raise ValueError(f"IMU {key} must be nonnegative")
+            mappings[f"imu_{section}_{key}"] = str(float(value))
+    return mappings
+
+
 def launch_rover(context):
     rover_dir = Path(__file__).resolve().parents[2]
-    mappings = lidar_mount_mappings(
+    lidar_mappings = lidar_mount_mappings(
         LaunchConfiguration("lidar_config").perform(context),
         LaunchConfiguration("lidar_enabled").perform(context),
     )
-    enabled = mappings["lidar_enabled"] == "true"
+    imu_mappings = imu_sensor_mappings(
+        LaunchConfiguration("imu_config").perform(context),
+        LaunchConfiguration("imu_enabled").perform(context),
+    )
+    mappings = {**lidar_mappings, **imu_mappings}
+    lidar_enabled = mappings["lidar_enabled"] == "true"
+    imu_enabled = mappings["imu_enabled"] == "true"
     description = xacro.process_file(
         str(rover_dir / "models/test_diff_drive_xacro.urdf"), mappings=mappings,
     ).toxml()
@@ -159,16 +198,19 @@ def launch_rover(context):
     temporary_world = None
     renderer = os.environ.get("GZ_RENDER_ENGINE", "ogre")
     render_args = ["--render-engine", renderer]
-    if enabled:
+    if lidar_enabled or imu_enabled:
         spec = importlib.util.spec_from_file_location(
             "lidar_world", Path(__file__).with_name("lidar_world.py")
         )
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        temporary_world = tempfile.TemporaryDirectory(prefix="rover-lidar-")
+        temporary_world = tempfile.TemporaryDirectory(prefix="rover-sensors-")
         output = Path(temporary_world.name) / "rover_flat.sdf"
-        module.write_lidar_world(world, output)
+        module.write_sensor_world(
+            world, output, lidar_enabled=lidar_enabled, imu_enabled=imu_enabled,
+        )
         world = output
+    if lidar_enabled:
         render_args = ["--render-engine-gui", renderer, "--render-engine-server", "ogre2"]
     gazebo = GazeboServer(
         shutdown_wait=18.0,
@@ -238,8 +280,17 @@ def launch_rover(context):
         parameters=[{"config_file": str(rover_dir / "config/sensors/lidar_bridge.yaml"),
                      "use_sim_time": True}], output="screen",
     )
+    imu_bridge = Node(
+        package="ros_gz_bridge", executable="parameter_bridge", name="rover_imu_bridge",
+        parameters=[{"config_file": str(rover_dir / "config/sensors/imu_bridge.yaml"),
+                     "use_sim_time": True}], output="screen",
+    )
     readiness = ExecuteProcess(
         cmd=[sys.executable, str(rover_dir / "scripts/checks/check_lidar.py")],
+        output="screen",
+    )
+    imu_readiness = ExecuteProcess(
+        cmd=[sys.executable, str(rover_dir / "scripts/checks/check_imu.py")],
         output="screen",
     )
 
@@ -250,6 +301,14 @@ def launch_rover(context):
             return [LogInfo(msg="LiDAR readiness failed; stopping simulation."),
                     EmitEvent(event=Shutdown(reason="LiDAR readiness failed"))]
         return [LogInfo(msg="LiDAR ready: /lidar/points (PointCloud2, lidar_link, simulation time).")]
+
+    def after_imu_readiness(event, context):
+        if context.is_shutdown:
+            return []
+        if event.returncode != 0:
+            return [LogInfo(msg="IMU readiness failed; stopping simulation."),
+                    EmitEvent(event=Shutdown(reason="IMU readiness failed"))]
+        return [LogInfo(msg="IMU ready: /imu/data (Imu, imu_link, simulation time).")]
 
     def cleanup_world(event, context):
         if temporary_world is not None:
@@ -263,11 +322,17 @@ def launch_rover(context):
     handlers.append(RegisterEventHandler(OnProcessExit(
         target_action=gazebo, on_exit=state_publisher.dependency_exited)))
     handlers.append(RegisterEventHandler(OnProcessExit(target_action=gazebo, on_exit=cleanup_world)))
-    if enabled:
+    if lidar_enabled:
         handlers.extend([
             RegisterEventHandler(OnProcessExit(target_action=readiness, on_exit=after_readiness)),
             RegisterEventHandler(OnProcessExit(target_action=lidar_bridge,
                 on_exit=[EmitEvent(event=Shutdown(reason="LiDAR bridge exited"))])),
+        ])
+    if imu_enabled:
+        handlers.extend([
+            RegisterEventHandler(OnProcessExit(target_action=imu_readiness, on_exit=after_imu_readiness)),
+            RegisterEventHandler(OnProcessExit(target_action=imu_bridge,
+                on_exit=[EmitEvent(event=Shutdown(reason="IMU bridge exited"))])),
         ])
     for process, name in [
         (gazebo, "Gazebo"),
@@ -285,7 +350,8 @@ def launch_rover(context):
         LogInfo(msg="Starting Gazebo and the rover. Press Ctrl+C to stop everything."),
         state_publisher,
         clock_bridge,
-        *([lidar_bridge, readiness] if enabled else []),
+        *([lidar_bridge, readiness] if lidar_enabled else []),
+        *([imu_bridge, imu_readiness] if imu_enabled else []),
         gazebo,
         gui,
         spawn,
@@ -302,6 +368,14 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "lidar_config", default_value=str(rover_dir / "config/sensors/lidar.yaml"),
             description="Central LiDAR configuration in SI units.",
+        ),
+        DeclareLaunchArgument(
+            "imu_enabled", default_value="config", choices=["config", "true", "false"],
+            description="Enable the IMU mount and simulated sensor acquisition.",
+        ),
+        DeclareLaunchArgument(
+            "imu_config", default_value=str(rover_dir / "config/sensors/imu.yaml"),
+            description="Central IMU configuration in SI units.",
         ),
         OpaqueFunction(function=launch_rover),
     ])
