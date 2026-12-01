@@ -475,3 +475,154 @@ Run replay from the repository root after sourcing Jazzy, the B1 PCL overlay and
 Recommend approval to start D1 with the pinned commit and verified patch stack. Carry forward IMU gap readiness, clock-reset restart and reacquisition, and independent sensor failure containment as explicit D checks. The replay verifies in-order processing after a single late scan and reproduces the need for a separate response to clock-epoch changes.
 
 **STOP — awaiting approval before Component D1.**
+
+## 2026-12-01 — Component D1, dependency and configuration
+
+### Status and authorization
+
+**PASS for D1 dependency reproduction, configuration loading and bounded native
+motion checks.** This is not acceptance of canonical odometry, integrated
+readiness, map tuning or mission performance. The lead approved starting D1
+after the VM storage recovery and explicitly approved retaining C's IMU-input
+mode and provisional noise values for D1 validation.
+
+The checkout started clean on `localization` at `65b79a0` (the complete handoff).
+The host had 37 GB free and no Docker images or containers. The repository Dev
+Container was rebuilt and started as `f3c1455b7984`, with the workspace mounted
+at `/workspaces/Payload26_27`. No existing artifacts or Docker volumes were
+deleted. Changes remain in the working tree; no commit, push or PR was made.
+
+### Implementation changes
+
+- `Rover/rover.repos` now pins dfloreaa Point-LIO at
+  `a8e2d0d5090af97ead8dd4fac3d37cf3dbb33ff7`, with key `point_lio` relative to
+  `src/external`. The actual imported Git checkout was verified at that commit.
+- `Rover/scripts/localization/apply_point_lio_patches.sh` applies approved patches
+  0001 and 0002 together. It verifies the actual Git root, revision, staged state
+  and complete patched result using a temporary index. It supports repeat runs
+  and refuses partial or unrelated source changes without overwriting them.
+  Three tracked upstream runtime log outputs are excluded from working-tree
+  comparisons and left untouched. No new vendor correction was introduced.
+- `.devcontainer/Dockerfile` adds system `pcl_ros`, `pcl_conversions`, Eigen,
+  Python development headers and NumPy. The environment verifier now checks
+  both PCL ROS packages. `rosdep install` and `rosdep check` confirmed all declared
+  dependencies; no forensic overlay is sourced by the new build.
+- `Rover/config/localization/point_lio.yaml` contains the shared dedicated-sensor
+  baseline; `point_lio_sim.yaml` supplies simulation time, zero lag, 100 Hz IMU,
+  11-ring LiDAR, Gazebo gravity and the retained C diagnostic map/filter values.
+  Approved provisional gyro/acceleration/bias/LiDAR covariance settings are
+  0.01/0.1/0.0001/0.01 respectively (both bias terms are 0.0001).
+- Neither YAML duplicates mounting transforms. The test runner composes both
+  files with `point_lio_extrinsic_parameters()` from the actual expanded robot
+  description, compares its result to live TF, and checks all **41** effective
+  parameters through the running node's parameter service. D3 must wire the
+  same composition into production bringup; YAML alone is not a launch.
+- The localization config README and development setup document the import,
+  patch, system dependency, C++17 build and configuration composition workflow.
+  Raw sensors, model, controller defaults, C&C and shared launch were unchanged.
+
+### Build and reproduction evidence
+
+Platform: Ubuntu 24.04 ARM64 VM, ROS Jazzy, Gazebo Sim **8.15.0**,
+`pcl_ros` **2.6.5**, PCL **1.14.0**, Eigen **3.4.0**, `ros_gz_bridge` **1.0.25**,
+`gz_ros2_control` **1.2.20**. PCL resolves from `/opt/ros/jazzy`, Eigen from
+`/usr/share/eigen3/cmake`. The compiled estimator is ELF64 AArch64. The generated
+workspace setup chains only Jazzy and this workspace, not prior overlays.
+The full package manifest is retained at
+`Rover/artifacts/localization/d1/dependencies.tsv`.
+
+Inside the container, source `/opt/ros/jazzy/setup.bash` explicitly for
+noninteractive commands. From `Rover/`, the successful build used:
+
+```bash
+mkdir -p src/external
+vcs import src/external < rover.repos
+bash scripts/localization/apply_point_lio_patches.sh
+rosdep update --rosdistro jazzy
+rosdep install --from-paths src --ignore-src --rosdistro jazzy -r -y
+CMAKE_BUILD_PARALLEL_LEVEL=1 MAKEFLAGS=-j1 colcon build --base-paths src \
+  --executor sequential --symlink-install --event-handlers console_direct+ \
+  --cmake-args -DCMAKE_CXX_STANDARD=17 -DCMAKE_CXX_FLAGS=-D_GLIBCXX_ASSERTIONS \
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+source install/local_setup.bash
+colcon test --base-paths src --return-code-on-test-failure --event-handlers console_direct+
+colcon test-result --verbose
+```
+
+| Command/check | Exit | Actual result |
+| --- | ---: | --- |
+| Checked-in Dockerfile build, then Dev Containers CLI `up` using repository configuration | 0 each | Container restored; post-create environment verification had 0 failures, including real ROS talker/listener traffic. |
+| `vcs import`, patch helper, `rosdep update`, `rosdep install` | 0 each | Exact revision and both patches present; system dependencies satisfied. |
+| Initial build / sensor pytest through an unsourced noninteractive shell | 1 / 2 | Missing `ament_cmake` / Python `xacro` environment; corrected invocation, no dependency or test weakening. |
+| Explicitly sourced build above | 0 | Both packages built in 66 seconds; C++17 and bounds assertions confirmed in CMake cache. Upstream CMake deprecation/GCC ABI notes remain. |
+| `PYTHONDONTWRITEBYTECODE=1 python3 -m pytest Rover/tests/sensors -q -p no:cacheprovider -rs` | 0 | 46 passed; 11 opt-in cases skipped here and run separately below. |
+| `colcon test` / `colcon test-result --verbose` | 0 each | 37 colcon-reported C&C tests, 0 errors, 0 failures, 0 skipped. Upstream Point-LIO defines no additional test suite. |
+| `ROVER_LIDAR_RUNTIME_TESTS=1 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest Rover/tests/sensors/test_lidar_lifecycle.py -v -p no:cacheprovider --basetemp=Rover/artifacts/localization/d1/lifecycle` from repo root | 0 | All 11 lifecycle cases passed in 78.67 seconds using the configured display, including C&C, bridge exit and early terminal shutdown. This is lifecycle evidence, not visual inspection of rendered geometry. |
+| `python3 Rover/artifacts/localization/d1/check_patch_helper.py` | 0 | Eight cases passed: clean apply, repeat, generated-log preservation, rejection/preservation of source edits and staged edits, partial stack rejection, wrong revision rejection, enclosing-repository archive rejection. Rejections exited 1 as expected. |
+| Post-runtime patch-helper verification / `rosdep check` | 0 each | Reviewed source stack unchanged after runtime; all system dependencies satisfied. |
+| Initial version probe for unprefixed `libgz-*` packages | 1 | Those names are not the installed Jazzy vendor package names. Corrected vendor query and `gz sim --version` exited 0; full manifest retained. |
+| `git diff --check`, shell syntax and YAML parsing | 0 | Passed. |
+
+### Native runtime and replay measurements
+
+The D1 runners adapt the previous B2/C forensic probes to the normal installed
+binary and rover-owned YAML. They remain **test-only artifacts** under
+`Rover/artifacts/localization/d1/`; their fixture helpers are under the prior
+`a0/`, `b1/`, `b2/` and `c/` artifact directories. A fresh clone without artifacts
+cannot run these diagnostic commands unchanged. Dependency/build reproduction
+above does not depend on those artifacts. Reusable production bringup belongs
+to D3 and durable scenario tooling to G.
+
+Headless live tests reuse the existing view launch, dedicated stock bridges and
+scripted C&C path. The wrapper suppresses GUI only for these live probes and
+adds landmarks only for the positive control. Estimator TF is remapped to
+`/d1/native/tf`, so standalone wheel TF retains ownership. The runner waits for
+sensor messages, TF, controller activation and eight valid estimates before
+motion; this test criterion is not an approved production readiness policy.
+Deadlines use monotonic wall time. Motion scoring uses acquisition-matched
+Gazebo truth with the existing B2 smoke assertions, not new mission tolerances.
+
+From the repository root after sourcing Jazzy and `Rover/install/local_setup.bash`:
+
+| Command (prefix `python3 Rover/artifacts/localization/d1/`) | Exit | Evidence |
+| --- | ---: | --- |
+| `verify_native.py landmarks --domain 191 --landmarks` | 0 | Ready at 4.651 sim s; all 41 parameters matched. Forward 0.831029 m estimated / 0.820841 m truth; turn 1.365793 rad / 1.366851 rad. Stationary displacement 0.001285 m over the 3-second window. 169/169 native/ROS cloud payloads matched; 2053 observed IMU samples, max gap 10 ms. |
+| `verify_native.py flat --domain 192` | 0 | Characterization only: 0.000000186 m estimated / 0.818093 m truth forward, turn 1.327816 rad / 1.362433 rad. A 290 ms observer IMU gap was recorded; its location/source was not captured by the original observer. |
+| `verify_native.py flat-gap-check --domain 195` | 0 | Added native IMU observations and gap-location recording. 1922 ROS IMU samples, max gap 10 ms; no native gaps over 10 ms. Degeneracy persists without a gap: 0.000000249 m estimated / 0.911600 m truth; turn 1.296352 rad / 1.321597 rad. The earlier 290 ms gap was not reproduced and is not explained by this retry. |
+| `replay.py timestamp-replay --domain 193 --replay /workspaces/Payload26_27/Rover/artifacts/localization/c/nominal-retry --require-lidar-guard` | 0 | Both zero/+50 ms instances rejected the 7.364 s scan after 7.455 s, then emitted one valid estimate at 7.546 s. Output stamps increased strictly. +50 ms lag required exactly 50 ms more IMU coverage. |
+
+Live stationary/forward/turn phases produced approximately **11 Hz** fresh
+estimates, maximum scan-to-estimate stamp difference **1 ns** and phase sample
+gaps about **91 ms**. In the landmark run, the largest observer-measured estimate
+age across those phases was **14 ms** of simulation time. Both stock bridge
+publishers and estimator subscriptions were best effort/volatile. All live and
+replay managed processes exited 0 and removed their temporary SDF worlds.
+
+Replay again withheld estimates while required IMU coverage was absent, then
+produced a pose after a **370 ms gap** when the endpoint sample arrived. After
+replaying 51 IMU messages and five clouds from an earlier clock epoch, both
+instances rejected them and emitted no new estimates. This reproduces the C
+limitations; it does not implement recovery or establish accurate motion across
+gaps. The unexplained observed gap in the first flat run reinforces the need
+for integrated coverage checks rather than relying on finite output.
+
+### Remaining limits and next gate
+
+- Flat-world forward translation remains unusable despite fresh finite output.
+  A passing characterization runner is not a passing translation acceptance test.
+- D2 must measure output/map/resource tradeoffs and select tuning. The retained
+  200 m cube, 0.5 m voxels, 20 m range and 0.5 m blind distance are C diagnostic
+  settings, not approved final performance parameters. Upstream opens/truncates
+  three tracked debug files even with runtime logging disabled; evaluate writes
+  and storage behavior in D2 before changing vendor code.
+- D3 still owns production parameter/extrinsic composition, sensor/rate config
+  coordination, IMU gap readiness, clock-reset restart/reacquisition and independent
+  sensor failure containment. No production launch or health node was added.
+- E still owns native pose/twist/covariance verification and canonical `/odom`
+  plus sole `odom -> base_link` authority. F and G remain separate checkpoints.
+- The PCL missing-`time` fallback remains tied to the verified 1.14.0 stack.
+  Upstream root GPLv2 text versus BSD package metadata remains unresolved before
+  distribution. Physical hardware, Pi 5 performance and mission thresholds are
+  unverified.
+
+**STOP — D1 complete within scope; awaiting approval to begin D2.**

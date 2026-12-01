@@ -4,16 +4,18 @@ You are continuing localization development for the UMass Rocketry IREC Payload 
 
 ## Start here
 
-The last verified rover commit was `a00036b22776f5a1d322b1bc316ce122ab8bfaed` on `localization`, matching the local `origin/localization` ref. The branch descends from the teammate’s `imu-sensor` branch at `ee42924`. Check the actual branch, commit, working tree and applicable `AGENTS.md` in the new checkout before editing. Preserve user and teammate changes.
+The D1 session started clean at `65b79a0253371a34ea01676873423aaafcaff412` on `localization`. The earlier verified implementation commit was `a00036b22776f5a1d322b1bc316ce122ab8bfaed`; the branch descends from the teammate’s `imu-sensor` branch at `ee42924`. D1 changes were validated in the working tree on December 1 and were not committed or pushed by the agent. Check the actual branch, commit, working tree and applicable `AGENTS.md` before editing. Preserve user and teammate changes.
 
-**The next approval gate is Component D1, dependency and configuration.** The last recorded checkpoint recommends starting D1 and still requires approval. If my current message explicitly approves D1, work on D1 only. Otherwise, summarize the current checkpoint and ask for that approval. B3 was already skipped with approval for the verified stack. Component C’s launch-level follow-ups carry into D as described below.
+**The next approval gate is Component D2, output rate, map size and compute tradeoffs.** D1 is complete within its dependency/configuration scope. Read the December 1 D1 section of `localization_validation.md` first. If my current message explicitly approves D2, work on D2 only; otherwise summarize the checkpoint and ask for approval. B3 was skipped with approval for the verified stack. Component C’s launch-level follow-ups remain open for D3.
 
-The commit message says “add dependencies for localization.” The commit includes the calibration helper, both vendor patches and validation records. At that commit, `Rover/rover.repos` still contains `repositories: {}`, and `Rover/launch/localization/` contains the calibration helper but no integrated launch. Confirm the live checkout in case it has advanced.
+The D1 working tree now pins Point-LIO in `Rover/rover.repos`, supplies `Rover/scripts/localization/apply_point_lio_patches.sh`, and keeps shared/simulation YAML and reproduction instructions in `Rover/config/localization/`. The calibration helper remains in `Rover/launch/localization/`; there is still no integrated launch. Confirm the live checkout in case it has advanced.
+
+The Ubuntu VM storage expansion left 37 GB free at D1 startup. Docker images and containers had been removed; the repository Dev Container was rebuilt and restored as `f3c1455b7984`. It uses system `pcl_ros` 2.6.5, PCL 1.14.0 and Eigen 3.4, with no private overlay. Use the normal `Rover/install` built in D1. Check current disk/container state before rebuilding again. The host still has no ROS installation.
 
 ## Read these repository files
 
 1. `docs/rover_docs/localization_mvp_handoff.md` in full. This is the implementation specification, component order and verification protocol. A0 through C are recorded in the validation file. The original A0-first instruction has already been fulfilled.
-2. `docs/rover_docs/localization_validation.md`. This is the chronological implementation and test record. Read the latest sections **“B3 decision and Component C, calibration and synchronization”** and **“Component C follow-up, LiDAR timestamp guard”** before acting.
+2. `docs/rover_docs/localization_validation.md`. This is the chronological implementation and test record. Read **“Component D1, dependency and configuration”** plus the earlier **“B3 decision and Component C, calibration and synchronization”** and **“Component C follow-up, LiDAR timestamp guard”** before acting.
 3. `docs/rover_docs/localization_design_notes.md` for rationale. Use the updated interface below where early design proposals differ. The older `localization_session_handoff.md` is a B2-era checkpoint.
 4. `README.md`, `docs/rover_docs/development_setup.md` and `docs/rover_docs/devcontainer_quickstart.md` for repository, devcontainer and build conventions. `docs/rover_docs/cnc_validation.md` and `docs/rover_docs/lidar_milestone1_validation.md` describe the existing regressions.
 5. Inspect `Rover/launch/simulation/view_rover_launch.py`, `Rover/launch/cnc_sim_launch.py`, `Rover/models/test_diff_drive_xacro.urdf`, `Rover/models/sensors/`, `Rover/config/sensors/` and `Rover/config/drivetrain/tracked_rover_controllers.yaml` for the actual sensor, clock, TF and drivetrain setup.
@@ -51,7 +53,9 @@ The committed files and this handoff carry the needed context. Previous overlays
 
 **C timing and patch 0002.** Point-LIO subtracts `common.time_lag_imu_to_lidar` in seconds from incoming IMU stamps. Zero lag is verified for simulation. The +0.050 s replay required 50 ms more raw IMU coverage before releasing the same scan. C verified pause/resume and recorded that the selected IMU-input mode consumes gyro directly and scales acceleration by `9.81 / mapping.acc_norm`. The diagnostic used `mapping.acc_norm=9.81` for unity gain on m/s² input and gravity `[0, 0, -9.8]` for the Gazebo world. Estimator noise settings remain a separate decision. Patch 0002 retains fractional seconds in the LiDAR regression guard. Replay verified that an older scan within the same second was dropped and the next in-order scan produced a valid pose at both tested offsets.
 
-**Latest regressions.** The previous environment recorded **46 sensor pytest tests**, **37 colcon-reported C&C tests** with zero failures, and **11 opt-in Gazebo LiDAR lifecycle tests** passed earlier in A0. The final patch-stack replay built with bounds assertions on ARM64 Jazzy. These are historical results. Pi 5 sustained performance remains unverified.
+**Pre-D1 regressions.** The previous environment recorded **46 sensor pytest tests**, **37 colcon-reported C&C tests** with zero failures, and **11 opt-in Gazebo LiDAR lifecycle tests** passed earlier in A0. The final patch-stack replay built with bounds assertions on ARM64 Jazzy. These are historical results. Pi 5 sustained performance remains unverified.
+
+**D1, December 1.** Rebuilt the repository Dev Container; imported the exact selected commit; applied both approved patches reproducibly; built normal `Rover/src` with C++17 and bounds assertions. The lead approved C's IMU-input mode and provisional filter values for D1 only. Shared/simulation YAML plus model-derived extrinsics matched all **41** queried live parameters. Landmark forward travel was **0.831 m estimated / 0.821 m truth**, with about **11 Hz** output. The flat-world repeat produced essentially zero translation against **0.912 m** truth despite continuous observed IMU data. An earlier flat run had an unexplained 290 ms observer IMU gap; the native/ROS follow-up had a 10 ms maximum and did not reproduce it. Both zero/+50 ms timestamp replays passed. **46 sensor tests, 37 colcon-reported C&C tests and all 11 lifecycle cases passed again** in the restored container. Eight patch-helper cases also passed. All managed live/replay processes exited 0. See the D1 record for failures/retries, exact commands, measurements and scope limitations.
 
 ## Open checks that D must carry forward
 
@@ -60,9 +64,9 @@ The committed files and this handoff carry the needed context. Previous overlays
 - **Failure containment belongs to the launch manager.** The current shared simulation launch shuts down Gazebo, LiDAR and `/clock` when the IMU bridge exits. The acceptance check is to stop either sensor bridge independently and verify continued healthy sensor data and `/clock`, with localization unavailable while a required stream is lost. Keep this item open until the launch manager path passes it.
 - **Native odometry semantics and TF.** The tested candidate publishes `/aft_mapped_to_init` with `camera_init` / `aft_mapped` and native TF. E must verify actual pose, twist, covariance and frame semantics before publishing canonical body odometry. Simply renaming frames is insufficient. Coordinate sole TF authority with the drivetrain and preserve standalone C&C behavior.
 
-## D1 after explicit approval
+## D1 reproduction reference (completed December 1)
 
-Report your intended files and the decisions still open. Use the selected fork and both already-approved patches in order:
+Use the selected fork and both already-approved patches in order:
 
 1. `Rover/patches/point_lio/0001-fix-rover-sensor-ingestion.patch`
 2. `Rover/patches/point_lio/0002-reject-regressing-lidar-timestamps.patch`
@@ -79,4 +83,4 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m pytest Rover/tests/sensors -q -p no:cachepr
 
 For simulation entry points, see `Rover/launch/cnc_sim_launch.py` and `Rover/launch/simulation/view_rover_launch.py`. Both support `imu_enabled:=true lidar_enabled:=true`. Reuse the checked-in acquisition probes and existing scripted C&C workflow.
 
-End D1 with actual build/runtime and regression evidence, the files changed, any remaining dependency or configuration decisions, and an updated `docs/rover_docs/localization_validation.md`. Stop before D2 map/rate/performance decisions. D3 integrated launch and readiness, E canonical odometry and TF, F independent wheel odometry, and G mission validation each retain their own gates.
+D1 evidence is now recorded in `docs/rover_docs/localization_validation.md`; the setup workflow is in `Rover/config/localization/README.md`. The retained C map/filter settings are not final D2 tuning. Upstream opens/truncates tracked debug files despite the runtime logging flag; evaluate storage behavior in D2 before proposing further vendor changes. D2 map/rate/performance decisions, D3 integrated launch and readiness, E canonical odometry and TF, F independent wheel odometry, and G mission validation each retain their own gates.
