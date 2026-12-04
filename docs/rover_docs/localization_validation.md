@@ -626,3 +626,1667 @@ for integrated coverage checks rather than relying on finite output.
   unverified.
 
 **STOP — D1 complete within scope; awaiting approval to begin D2.**
+
+
+## 2026-12-01 — Component D2, output/map/resource verification checkpoint
+
+The lead approved starting D2, then explicitly approved an isolated test-only
+Point-LIO diagnostic build and a temporary long landmark course for a
+15-minute simulated drive. D1 was committed by the user as `453ff77` before
+this session. Production configuration, vendor patch stack, C&C and the default
+world remain at that commit. D2 diagnostic sources and records are ignored
+under `Rover/artifacts/localization/d2/`.
+
+The source audit found a 30 m map-edge margin at the 20 m `mapping.det_range`:
+100/150/200 m cubes first shift near 20/45/70 m of estimated travel from the
+initial center. Shift steps are 18/40.5/63 m respectively. `det_range` controls
+this map movement and is not an independent maximum-range filter in the
+Unitree parser; the simulated LiDAR itself limits acquisitions to 20 m.
+`cub_needrm` retains historical deletion boxes (`shrink_to_fit` does not clear
+it). This is being measured without changing production algorithm behavior.
+All snapshot point offsets are zero, so the native point-time grouping offers
+no additional publication times simply by enabling the high-rate option.
+
+The first replay invocation had an observer syntax error (exit 1), fixed before
+any experiment ran. The corrected baseline and the five serial short
+comparisons exited 0, each replaying the same original Gazebo acquisition
+messages. The isolated diagnostic adds periodic tree size/valid-count/backlog
+observations and eviction reports; later it also records callback input counts.
+It does not change map decisions or estimation. Its initial short replay
+matched the production baseline's stamps and pose values exactly.
+
+Short landmark replay (about 19 s of output, common first-pose alignment only):
+
+| Scan/map voxel m; cube m | Fresh Hz | CPU, percent of one core | Peak RSS MiB | Position RMSE m | Final error m |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0.5/0.5; 200, production baseline | 11.00 | 19.7 | 164.1 | 0.0094 | 0.0064 |
+| 0.5/0.5; 200, high-rate option | 11.00 | 21.0 | 164.2 | 0.0094 | 0.0064 |
+| 0.5/0.5; 200, diagnostic build | 11.00 | 21.0 | 164.2 | 0.0094 | 0.0064 |
+| 0.1/0.2; 100, diagnostic build | 11.00 | 55.9 | 174.7 | 0.0488 | 0.0737 |
+| 0.1/0.1; 100, diagnostic build | 11.00 | 46.5 | 175.5 | 0.6904 | 1.1321 |
+| 0.1/0.3; 100, diagnostic build | 11.00 | 47.5 | 174.6 | 0.0750 | 0.1124 |
+
+All short comparisons covered every scan after initialization and exited
+cleanly. This is a small trajectory comparison, not mission acceptance or Pi
+performance. No rate limiter or parameter adoption is justified by these data.
+
+The first 30-second course pilot used isolated panels and 0.1/0.2 m filtering;
+finite fresh poses failed to track longitudinal motion. It remains a failed
+positive-control experiment despite its acquisition runner exiting 0. The
+revised test fixture adds continuous side walls to the temporary world. With
+baseline 0.5/0.5 m filtering and a 100 m cube, the revised pilot recorded 5.60 m
+of actual forward/reverse travel, maximum excursion 2.976 m truth / 3.000 m
+estimated, 0.0104 m RMSE and 0.0032 m final error. Its truth sampling had a
+maximum 37 ms bracket gap. All managed pilot processes exited 0. Each course
+run retains its own fixture generator and command script.
+
+The completed measurements and D2 decision gate follow. No production tuning
+was adopted from the short sweep.
+
+
+### D2 status: PARTIAL — measured rate/resources; orientation and tuning unresolved
+
+The authorized long-course run completed **903 mission simulation seconds**
+(900-second command script plus the observer's final observation), in
+**927.634 wall seconds**, real-time factor **0.9734**. It traveled **259.839 m**
+according to Gazebo body-pose samples, reaching about 127 m from the start.
+The return endpoint was about −5.84 m, so this was not assumed to be a perfectly
+closed path from the command script. Scoring uses actual truth, acquisition
+stamps and one common initial pose alignment, never a full-trajectory fit.
+
+The fixture extends the temporary world's ground visual and adds side walls
+and alternating panels along a corridor. It does not change the checked-in
+world or use truth as an estimator input. Real IMU/LiDAR messages and stamps
+were captured to a **647 MiB SQLite file**. Geometry is a synthetic positive
+control, not a physical terrain or Unitree scanning-pattern claim.
+
+| Long-course measurement | Observed result |
+| --- | ---: |
+| Native fresh output | Approximately 11.000 Hz; valid normalized poses and increasing stamps |
+| Maximum output stamp interval in the scored interval | 91.000001 ms |
+| Maximum cloud/estimate stamp difference | 1 ns |
+| Maximum observed estimate age in the scored interval | 55 ms of simulation time |
+| Estimator CPU | 37.86% of one CPU core; 351.2 CPU seconds during the mission window |
+| Estimator RSS | 170.53 MiB peak, 168.57 MiB final |
+| First/last mission-minute average RSS | 166.77 / 168.58 MiB |
+| Sampled valid map points | 224 first, 5,143 peak, 632 final |
+| Sampled allocated tree nodes | 5,472 peak, 639 final |
+| Native map shifts / summed reported deleted-point counts | 12 / 15,639 |
+| Sampled LiDAR buffer length after map update | 0 peak at the one-second sample instants; not a continuous backlog bound |
+| Native/ROS steady cloud payload matches | 9,960 of 9,960 observed clouds |
+| Logging | Three upstream debug files stayed empty; no PCD created |
+| Planar position RMSE / maximum / final error | 1.776 / 3.568 / 0.738 m |
+| Heading RMSE | 0.00965 rad (about 0.55 degrees) |
+
+The first shift occurred at LiDAR stamp 81.273 s and native estimated X about
+20.091 m, consistent with the audited 20 m initial margin. The first two shifts
+deleted zero points because the removed strips held no acquired geometry yet;
+the third and later shifts recorded real deletion. A bounded-looking RSS curve
+on one route is not proof of a universal memory bound or Raspberry Pi 5
+feasibility. The deletion-box vector grew from zero to 12 entries and never
+cleared previous shifts. Reverse travel submitted historical boxes again,
+including boxes overlapping the current cube. No correction was applied.
+
+**Long-run orientation is wrong despite fresh output.** Native estimated Z
+ranged from −0.180 to +12.611 m. Native pitch reached about **−10.674 degrees**.
+The recorded Gazebo IMU quaternion stayed normalized and its pitch remained
+within roughly 1e-7 degrees of zero. With the stock identity IMU/body mount and
+one initial orientation alignment, the native orientation error reached
+**10.684 degrees**, RMSE **6.250 degrees**. Nearest IMU/estimate acquisition
+stamps differed by at most 5 ms. This simulation quaternion is diagnostic truth;
+it is not fed to Point-LIO. Full body-Z truth was not retained by this recorder,
+so the native Z excursion is reported as an estimate, not a measured vertical
+position error. The orientation comparison independently confirms the problem.
+
+The native Gazebo IMU observer saw no gaps over 10 ms. The ROS recorder missed
+one sample, leaving a 20 ms interval at 207.94–207.96 s; the native sample was
+present. Estimator and acquisition observers have different subscription and
+shutdown intervals, so their aggregate live callback totals cannot be used
+directly to infer estimator packet loss. An isolated replay below removes this
+ambiguity for the early drift.
+
+### Replay coverage checks and failures retained
+
+The first accelerated pilot delivered every cloud but only 3,910 of 3,930 IMU
+samples. A relative, non-bursting replay with slow initialization reduced this
+to one missing initial cloud and two IMU samples. Waiting for an actual native
+parameter-service round trip before playing the first acquisition sample
+produced a clean pilot: **433/433 clouds and 3,930/3,930 IMU samples** received,
+with complete post-initialization output coverage. This check confirms process
+communication before replay; it is not production estimator readiness.
+
+Three concurrent full-recording replays at requested 1.5x pacing attempted cube
+sides 100/150/200 m in isolated ROS domains. Callback counters detected IMU
+loss under their combined load. All three were deliberately interrupted and
+are **invalid as identical-input tuning comparisons**. Their finalization also
+exposed a diagnostic double-`rclpy.shutdown()` error after SIGINT; the runner
+was corrected to `try_shutdown()`. Raw process logs remain, but those canceled
+runs did not write completed measurement JSON. They are not passing sweeps.
+No CPU ranking or map-size recommendation is inferred from them.
+
+A slower **isolated 120-second prefix** of the long recording then received
+**all 12,001 IMU messages and all 1,320 clouds**, confirmed by native callback
+counters. It ran at requested 0.75x with slow initialization (effective 0.693
+simulation seconds per wall second). All 1,314 output poses were finite and
+normalized, stamps increased, every post-initialization scan had an output,
+and fresh rate was about 11 Hz. During **32.119 m** of actual travel it still
+had **0.339 m planar RMSE**, **0.618 m final planar error** and about
+**2.977 degrees maximum orientation error**. Native pitch reached −2.974
+degrees while the recorded simulator pitch stayed zero; estimated Z reached
+0.956 m. The only map shift deleted **zero** points. Thus input loss and actual
+map deletion are not necessary for this early drift. Clearing old deletion
+boxes must not be represented as an established fix for it.
+
+### Commands, artifacts and regressions
+
+All commands below use the restored ARM64 Jazzy container, pinned Point-LIO,
+PCL 1.14.0 and the existing D1 rover configuration. From the repository root,
+source `/opt/ros/jazzy/setup.bash`; live C&C also sources
+`Rover/install/local_setup.bash`. The test-only candidate is
+`Rover/artifacts/localization/d2/instrumented/`, with its own Git checkout,
+build/install outputs and saved source diff. Build it with source discovery
+restricted to its `src` and C++17/bounds assertions, one compiler job, as in D1.
+The production checkout was not instrumented.
+
+| Command/check | Exit | Result |
+| --- | ---: | --- |
+| Initial diagnostic build / callback-count instrumentation rebuild | 0 each | Isolated ARM64 C++17 build with bounds assertions; upstream CMake/GCC notes retained. |
+| `capture_short.py short-rich --domain 196 --landmarks` | 0 | Recorded the common short sensor/command/truth input. |
+| Initial `replay_benchmark.py short-baseline ...` | 1 | Observer syntax error, no experiment; corrected retry exited 0. |
+| `run_short.py` | 0 | Five serial comparisons above, all estimator processes exited 0. |
+| `capture_course.py course-pilot --domain 203 --landmarks --duration 30` | 0 | Acquisition completed but motion positive control failed; retained as failed geometry/filter experiment. |
+| `capture_course.py course-baseline-pilot --domain 204 --landmarks --duration 30 --params '{"cube_side_length":100.0,"filter_size_map":0.5,"filter_size_surf":0.5}'` | 0 | Revised course tracked 5.60 m truth travel with about 1 cm planar RMSE. |
+| `capture_course.py long-course-100 --domain 206 --landmarks --duration 900 --params '{"cube_side_length":100.0,"filter_size_map":0.5,"filter_size_surf":0.5}'` | 0 | Full acquisition, motion, resource and eviction record; accuracy remains unresolved. Gazebo, controller spawner, C&C and estimator all exited 0; no temporary SDF worlds remained. |
+| `replay_benchmark.py accelerated-pilot ... --speed 2` / `paced-pilot ... --speed 2` | 0 before count equality became a required assertion | Input-loss pilots, not acceptable comparisons. |
+| `replay_benchmark.py ready-paced-pilot ... --speed 2` | 0 | Parameter round trip and full native callback coverage verified. |
+| Full concurrent `long-replay-100/150/200` | 1 each after intentional SIGINT | Input loss detected; canceled, followed by double-shutdown diagnostic error. Logs retained; no completed comparison claimed. |
+| `replay_benchmark.py isolated-prefix-100 --capture Rover/artifacts/localization/d2/long-course-100 --domain 213 --speed 0.75 --duration 120 --binary /workspaces/Payload26_27/Rover/artifacts/localization/d2/instrumented/install/point_lio/lib/point_lio/pointlio_mapping --params '{"cube_side_length":100.0}'` | 0 | Exact native input counts; pitch drift reproduced before point deletion. |
+| `score_live.py`, `check_orientation.py`, `analyze_map.py`, `plot_long.py` on completed records | 0 | Acquisition-aligned metrics, native map counters and standalone figure generated. |
+| Initial host execution of map-analysis script | 1 | Host has no NumPy; analysis rerun successfully inside the container. No host packages installed. |
+| Container process-query approval review | rejected by timeout | The automatic review did not complete before its deadline. A bounded Docker health retry succeeded; this did not interrupt experiments or leave work blocked. |
+| Sensor/calibration pytest suite | 0 | 46 passed; 11 opt-in lifecycle cases skipped here (all passed in D1). |
+| `colcon test --base-paths src --return-code-on-test-failure` / `colcon test-result --verbose` | 0 each | 37 colcon-reported tests, 0 errors, 0 failures, 0 skipped. |
+
+Diagnostic scripts above are under the ignored `Rover/artifacts/localization/d2/`
+folder; each command uses its script in that folder. They still reuse the
+previous A0/B1/B2 helper artifacts. The recorded raw SQLite input, per-run JSON,
+odometry, process samples, estimator logs, source diff and fixture generators
+are retained there. A fresh clone without artifacts cannot run these forensic
+commands unchanged. Durable scenario/replay tooling remains a G deliverable.
+The standalone result figure is `d2_long_results.png` / `.pdf`; it labels native
+Z as an estimate because full vertical truth was not captured.
+
+### Decision required and next proposed step
+
+- Keep `publish_odometry_without_downsample=false`. No rate limiter or fabricated
+  intermediate output is warranted by the measured approximately 11 Hz input
+  and native output. The provisional 20–50 Hz downstream target was not met.
+- Retain existing production YAML as a **validation baseline only**, pending
+  diagnosis. None of the tested fine-voxel alternatives justified adoption on
+  the short recording; final noise, filter, map and mission thresholds remain
+  unapproved. The long 150/200 m replay comparisons remain incomplete, and a
+  sustained sparse-terrain sweep is not claimed. D1 flat-world degeneracy still
+  applies. Do not silently move these failed or missing checks into a PASS.
+- Propose an independently reviewed map-list correction: replace
+  `cub_needrm.shrink_to_fit()` with `cub_needrm.clear()` at the start of
+  `lasermap_fov_segment()`. A **draft only** is saved as
+  `Rover/artifacts/localization/d2/PROPOSED-clear-map-deletion-boxes.patch`.
+  `git apply --check --whitespace=error` passed against the approved production
+  patch stack; it has **not** been applied or runtime-tested. It addresses
+  retained deletion metadata, not the demonstrated pre-deletion pitch error.
+- Recommend a focused D2 follow-up on the fully delivered replay to inspect
+  pitch/gravity/bias evolution and isolate geometry versus estimator-noise
+  effects. Obtain approval before new algorithm patches or consequential
+  noise/default changes. D3 readiness/fault isolation and E body odometry/TF
+  remain at their later gates. Neither finite output nor a short successful
+  landmark run establishes usable long-run body odometry.
+
+**STOP — D2 PARTIAL; awaiting review of the measured tradeoffs and approval for
+any vendor correction or consequential follow-up tuning.**
+
+## 2026-12-03 — D2 follow-up, controlled replay and IMU dynamic response
+
+**PARTIAL — investigation completed; localization remains unaccepted.** The
+lead approved the proposed first three investigation steps with “go”: repeat
+the same recording at controlled delivery speeds, trace prediction versus
+LiDAR correction, and check the recorded IMU independently. These checks found
+a missing translational acceleration response in native Gazebo IMU messages,
+and located most accumulated false pitch in bias-corrected prediction. They do
+not prove that the input discrepancy explains all estimator drift.
+
+The checkout remains `localization` at `453ff77`. The existing container
+`f3c1455b7984` was stopped and was restarted; no rebuild was needed. About
+24 GiB remained free. All new executable diagnostics, isolated sources, logs
+and figures are ignored under `Rover/artifacts/localization/d2-followup/`.
+Production source, sensor configuration, estimator tuning, approved two-patch
+stack and checked-in worlds are unchanged. The map-deletion cleanup draft was
+neither applied nor tested in this follow-up.
+
+### Controlled replay and initialization comparison
+
+All accepted replays sent the same original 120-second prefix: **12,001 IMUs
+and 1,320 clouds** with original payloads, acquisition stamps and order, using
+the existing D2 configuration and 100 m cube. Runs were serial, each in its own
+ROS domain. First-five-second pacing stayed at at most 0.5x; subsequent pacing
+used relative acquisition intervals, with no catch-up bursts. Every run's sent
+sequence SHA-256 was
+`9da93e36d27beb844a9e8e25291d0730ec86965be5e9ce165150decd743babc7`.
+Native final callback counts equaled sent counts, and all 1,314 output poses
+were finite, normalized and strictly increasing, with complete scan coverage
+after initialization and about 11 Hz output.
+
+| Run | Requested pace | Actual sim/wall pace | Wall seconds | Maximum absolute pitch deg | Planar RMSE m |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Previous D2 binary, no new state trace | 0.75x | 0.6911 | 173.645 | 2.97411 | 0.339426 |
+| State trace A | 0.75x | 0.6921 | 173.377 | 2.97411 | 0.339426 |
+| State trace B, same-speed repeat | 0.75x | 0.6843 | 175.347 | 2.97411 | 0.339426 |
+| State trace, slower delivery | 0.50x | 0.4810 | 249.488 | 2.97411 | 0.339426 |
+
+All four runs had **exactly identical output acquisition stamps and pose
+values**, including final planar error 0.617703 m and final pitch −2.954649°.
+The fresh run without new tracing also exactly reproduced December 1's
+`isolated-prefix-100` poses. Thus the accepted state tracing preserved these
+observed estimates, and changing delivery pace did not improve accuracy in
+this controlled comparison. This is evidence for this recording and these
+conditions, not a general guarantee about scheduling or overload.
+
+The previous 15-minute maximum near 10.7° and two-minute maximum near 3° have
+different durations. On the **same** 2.273–119.909999999 s acquisition window,
+both live and replay have 1,295 outputs: the live maximum absolute pitch was
+**4.028984°**, versus **2.974110°** in replay. That difference remains material.
+Their startup histories differ: the live estimator's first logged cloud was
+1.819 s and its first estimate 2.273 s; replay starts with the recording's
+0.002 s cloud and produces its first estimate at 0.546 s. Initialization's
+specific contribution has not been isolated. The earlier live/replay gap must
+not be attributed solely to playback speed.
+
+### Where false pitch enters the estimate
+
+An isolated clone applies the two reviewed patches and existing D2 map/input
+counters, then logs state before prediction, before LiDAR update and after
+that update. Logged fields include quaternion, position, velocity, gyro and
+accelerometer biases, gravity, current IMU input and buffer/stamp diagnostics.
+The LiDAR update still executes once, with the same return-value branch; no
+estimation math, map decisions or tuning were changed. The exact diff and
+column schema are saved beside the results.
+
+Each accepted trace has 1,314 complete prediction/update groups and 1,314
+successful LiDAR updates. Starting at zero pitch, cumulative changes were:
+
+- **Prediction: −2.852011°**.
+- **LiDAR corrections: −0.102638° net**, yielding final pitch −2.954649°.
+- Estimated gyro Y bias reached **0.00228311 rad/s** (about 0.1308°/s), despite
+  recorded raw gyro Y magnitude below 8.4e-9 rad/s in the settled window.
+- Final estimated accelerometer X bias was **−0.406445 m/s²**. Estimated
+  gravity also changed from its configured initial vector.
+
+Both biases and gravity were unchanged across the observed prediction phases;
+they changed during LiDAR updates. The inspected input propagation explicitly
+uses `gyro - estimated_bias` in `get_f_input()`. The evidence therefore shows
+LiDAR updates learning biases that influence later prediction; a small net
+LiDAR pitch correction does not clear LiDAR/filter interactions as a cause.
+The decomposition sums adjacent Euler-pitch changes for this nearly level
+straight trajectory, not general additive 3D rotations.
+
+All 1,314 published quaternions agree with the logged internal post-update
+quaternion (rotation-composition difference below 7e-18 rad). This confirms
+internal orientation drift rather than a discrepancy introduced when copying
+orientation to the native output. No negative scan prediction intervals were
+observed; this is not a complete per-IMU-step timestamp audit.
+
+### Independent IMU checks and native-versus-ROS verification
+
+Independent three-axis gyro integration over 2.28–119.91 s stayed level: its
+maximum orientation difference from the recorded simulator quaternion was
+**3.735e-7 degrees**. All 11,764 IMU samples in that window were 10 ms apart.
+This excludes actual pitch rotation of several degrees in those recorded
+gyro measurements; it does not establish accelerometer correctness.
+
+The recorded rover starts from rest and reaches **0.299999984 m/s** between
+10 and 20 s. Integrating world-frame, gravity-removed recorded IMU acceleration
+over that event gives **−1.345e-9 m/s** on X, effectively zero. The actual speed
+change and recorded acceleration response are inconsistent. Simulator
+orientation is used only for independent frame conversion/evaluation, never
+as an estimator input.
+
+A fresh bounded landmark start/stop/turn capture then retained native Gazebo
+IMU values as well as original bridged ROS messages, using unchanged sensor
+settings and the existing C&C path:
+
+- **1,874 native and 1,874 ROS samples**, all paired by acquisition stamp.
+  Gyro, acceleration and quaternion values matched **exactly in every pair**.
+- During the 7.511–9.011 s start event, truth speed changed from zero to
+  **0.293239421 m/s**. Integrated native IMU acceleration indicated only
+  **−1.599e-9 m/s** of X speed change. Native IMU intervals were at most 10 ms;
+  truth intervals at most 19 ms.
+- The native signal does have responses during other motion, including turns
+  and initial vertical settling. The finding is specifically the missing
+  translational response in the measured start event, not that every IMU
+  measurement always equals gravity.
+- The existing motion smoke checks passed: 0.911455 m estimated versus
+  0.888445 m truth in the scored forward interval; turn 1.371222 rad estimated
+  versus 1.373603 rad truth. Gazebo, spawner, C&C and estimator all exited 0;
+  no temporary world files remained.
+
+This places the observed missing dynamic response **upstream of the ROS
+bridge**. The exact Gazebo physics/sensor cause, including sampling and
+velocity/contact dynamics, is not established. It is not evidence of defective
+physical IMU hardware. The earlier assessment that correct gyro and stationary
+gravity readings cleared the simulated IMU path was too strong: those tests
+did not verify acceleration against actual changing velocity.
+
+For source context, the [Gazebo 8.15.0 IMU system](https://github.com/gazebosim/gz-sim/blob/gz-sim8_8.15.0/src/systems/imu/Imu.cc)
+reads the physics-produced local acceleration component. An
+[upstream report](https://github.com/gazebosim/gz-sim/issues/2974) describes a
+similar symptom. Neither source proves this rover's exact cause or justifies
+switching physics engines without a controlled local check.
+
+### Commands, failures, artifacts and regressions
+
+Commands use the existing Jazzy container from `/workspaces/Payload26_27` with
+`/opt/ros/jazzy/setup.bash` sourced; live C&C also sources
+`Rover/install/local_setup.bash`. Diagnostic scripts below are in ignored
+`Rover/artifacts/localization/d2-followup/`; its README retains full invocation
+and build context. Reproduction still depends on prior ignored capture/helper
+artifacts, so this is not clean-clone G tooling.
+
+| Command/check | Exit | Observed result |
+| --- | ---: | --- |
+| `instrument_pitch.py` and initial isolated build | 0 / 2 | Clone/patch setup succeeded; trace printing failed to compile because MTK state submanifolds have different C++ types. No experiment ran with that failed build. |
+| Generic-lambda corrected build | 0 | Single-job C++17 build with bounds assertions, 33.2 s. |
+| Initial `run_traces.py`, `trace-075-loss` | 1 | All clouds, but 12,000 of 12,001 IMUs; rejected despite full output coverage. Estimator exited 0. Raw logs retained. |
+| Separate trace-file rebuild | 0 | Buffered state output separated from console warnings; 28.3 s. |
+| Fresh `baseline-075` and serial `run_traces.py` retry | 0 each | All four accepted replays had exact callback counts and identical poses. The serial runner then completed native capture and both analyses with exit 0. |
+| `check_imu.py`, `analyze_native_imu.py`, `analyze_traces.py` | 0 each | Independent integration, native/ROS pairing, common-stamp comparison, state decomposition and figure. |
+| Sensor/calibration pytest suite | 0 | **46 passed**, 11 opt-in Gazebo lifecycle cases skipped. Lifecycle suite and full colcon C&C suite were not rerun in this diagnostic-only follow-up; prior results remain historical. |
+| Production patch helper / Python syntax / whitespace checks | 0 | Exactly the two approved patches retained; no new vendor fix or tuning adopted. |
+
+Key results: `trace-summary.json`, `imu-independent.json`,
+`native-dynamics/native-analysis.json`, `live-vs-replay-common-window.json`,
+`baseline-repeat-check.json`, per-run inputs/outputs/logs and the inspected
+standalone `pitch-investigation.png` / `.pdf` figure. Production config and
+patch fingerprints are recorded in `baseline-file-sha256.json`.
+
+### Next decision
+
+Prioritize a focused Gazebo acceleration-path investigation: compare native
+sensor acceleration and physics velocity/acceleration through start/stop
+events, verify sampling and contact/velocity-control behavior, and identify a
+minimal reproducible cause before proposing a sensor, physics or dependency
+correction. Recheck LIO with independently validated dynamic IMU input before
+adopting new noise values or blaming the Point-LIO algorithm. Scene geometry,
+filter settings and initialization remain possible contributors; this run
+does not isolate them or prove the acceleration issue explains all drift.
+
+Keep D2 PARTIAL and hold D3. Review any proposed production correction at its
+existing approval/ownership gate. The deletion-box patch remains a separate,
+unapproved issue.
+
+**STOP — first three investigation steps complete; awaiting review of the
+dynamic IMU finding and approval for the next focused follow-up.**
+
+## 2026-12-03 — D2 stationary LiDAR/IMU control requested by the lead
+
+**Stationary recording completed; D2 remains PARTIAL.** The lead requested a
+completely stationary rover recording to distinguish measured sensor motion
+from false estimator tilt. Ran the existing long-course landmark fixture with
+unchanged sensors, 100 m diagnostic cube, 0.5 m scan/map voxels and the normal
+two-patch production estimator. No C&C input process or drive publisher was
+started. Both `/rover/cmd_vel` and `/diff_drive_controller/cmd_vel` were observed
+and had **zero messages**. Controllers were activated as in the moving tests.
+
+The existing sensor/TF/controller/valid-estimate readiness checks ran first,
+followed by the existing three-second stationary observation before selecting
+the measurement window. The raw recording includes startup and physical
+settling; the scored stationary window is **5.746–125.746 s**, exactly **120
+simulation seconds**, taking **130.149 wall seconds**. Unlike the earlier long
+capture, this probe retained independent simulator **full XYZ and quaternion**
+truth. Stationarity is verified by that truth, not inferred from no commands.
+
+| Measurement in the stationary window | Observed result |
+| --- | ---: |
+| Independent simulator poses | 7,487; position and orientation exactly unchanged across these samples |
+| Raw ROS IMU | 12,000 samples, 100 Hz, maximum interval 10 ms |
+| Native/ROS IMU comparison | All 12,000 pairs matched acquisition stamps and every gyro/acceleration/quaternion value exactly |
+| Peak absolute raw gyro X / Y / Z | 2.395e-11 / 1.720e-11 / 1.683e-17 rad/s, effectively zero |
+| Mean raw acceleration XYZ | Approximately `(0, 0, +9.800000000008)` m/s² |
+| Simulator pitch / reported IMU pitch | Approximately 3e-8 degrees, effectively level |
+| Raw LiDAR | 1,320 clouds, approximately 11 Hz, maximum interval 91 ms |
+| LiDAR stability | All 1,320 payloads byte-identical; 1,306 finite XYZ points per cloud; identical validity masks |
+| Point-LIO output recorded in window | 1,319 finite normalized poses, increasing stamps, approximately 11 Hz, maximum interval 91.000001 ms |
+| Point-LIO pitch range | −0.000470288 to −0.000467596 degrees |
+| Point-LIO orientation change relative to the initial aligned pose | Maximum 2.884e-6 degrees |
+| Point-LIO position change from its first pose in the window | Maximum 6.836e-6 m, about 0.00684 mm |
+
+The final cloud at 125.728 s had no corresponding estimate recorded before
+teardown; the final recorded estimate was stamped 125.637 s. All 1,319 observed
+estimates matched a captured cloud within 1 ns. This probe did not drain that
+last pending output and does **not** claim complete end-boundary output
+coverage or native estimator IMU callback counts. Sensor observer/native
+pairing and regular output stamps are separate evidence.
+
+**The large moving-run tilt did not reproduce while stationary.** Small static
+orientation offset and micrometer-scale position change remain, as quantified
+above. This control does not test accelerometer response during a speed change
+and does not prove the previously observed missing dynamic acceleration is the
+sole cause of moving-run drift. It also does not clear geometry, bias learning,
+initialization or filter settings as contributing factors.
+
+Clarification for interpreting the earlier results: raw gyro measures angular
+rate; a stationary tilted sensor can still indicate its inclination through
+the direction of gravity in the accelerometer. In this rover test, both raw
+gyro and gravity direction are consistent with a level, motionless body.
+Point-LIO's orientation is a separate estimate. In its input propagation the
+angular rate is `measured gyro - estimated gyro bias`, so a falsely learned
+bias can cause predicted rotation even when measured gyro is near zero.
+Neither zero gyro alone nor missing translational acceleration means the IMU
+itself reported the false several-degree tilt.
+
+Commands ran in container `f3c1455b7984` with ROS Jazzy and the normal rover
+install sourced. From the repository root:
+
+```bash
+python3 Rover/artifacts/localization/d2-stationary/capture_stationary.py \
+  stationary-120 --domain 219 --landmarks --duration 120
+python3 Rover/artifacts/localization/d2-stationary/analyze_stationary.py \
+  Rover/artifacts/localization/d2-stationary/stationary-120
+```
+
+Capture exited **0**. Initial analysis exited **1** only while serializing a
+NumPy integer to JSON; converting the count to a Python int fixed reporting,
+and analysis of the same unchanged recording exited **0**. Estimator, controller
+spawner and Gazebo all exited **0**; no temporary SDF world remained. Python
+syntax and repository whitespace checks passed. No new production code or
+configuration was changed, and the two-patch helper still verified the approved
+stack. Full regression suites were not repeated for this observational probe;
+the 46 sensor tests passed earlier in this same day's follow-up.
+
+Ignored evidence is under `Rover/artifacts/localization/d2-stationary/`:
+`stationary-120/capture.sqlite` (about 90 MiB, original serialized ROS sensor
+messages including startup), native IMU values, full truth, clock, odometry,
+`stationary-summary.json`, command/config metadata and raw process logs.
+`capture-stationary.diff` records changes from the preceding native-motion
+probe. The inspected standalone `stationary-results.png` / `.pdf` illustrates
+raw gyro, estimated/true pitch and position change. Reproduction requires the
+existing ignored D2 helpers; this remains forensic tooling, not G deliverables.
+
+**STOP — requested stationary test complete. Next remains the focused dynamic
+acceleration/physics investigation; no production correction or tuning adopted.**
+
+## 2026-12-03 — D2 gradual ramps, confirmed IMU sampling aliasing
+
+**Sampling fault identified; D2 remains PARTIAL.** The lead approved continuing
+troubleshooting, including a gradual start/stop experiment and tracing native
+physics/sensor data. The lead also requested a fresh-chat handoff before context
+is exhausted. The continuation is
+[`localization_acceleration_handoff.md`](localization_acceleration_handoff.md).
+
+### Confirmed cause of missing acceleration
+
+The test uses the existing scripted C&C source and gateway, long-course
+landmark fixture, normal two-patch estimator, 100 m cube and 0.5 m voxels.
+Velocity requests rise by 0.01 m/s every 0.1 wall seconds to +0.30 m/s, hold,
+return gradually to zero, then repeat at −0.30 m/s. Actual acquisition stamps
+and simulator motion determine every integration window. The existing script
+source uses steady wall time; requested durations are not assumed to equal
+simulation time. Production configuration is untouched.
+
+At the normal 100 Hz IMU rate, both the initial ramp and instrumented repeat
+reproduced effectively zero acceleration response during all four events.
+Actual speed changed by approximately ±0.30 m/s each time. The slow request
+sequence did not smooth the underlying millisecond contact/control response.
+
+A passive, test-only Gazebo C++ system then observed the actual IMU entity's
+`LinearAcceleration` component every **1 ms physics step**. It does not change
+commands, forces, motion or IMU values. Link velocity/acceleration observation
+checks were enabled for diagnosis. The system is attached only to the
+launch-owned temporary world; source/build files remain ignored.
+
+Across the moving interval, the observer recorded **360 nonzero acceleration
+pulse samples** (diagnostic magnitude threshold 1e-4 m/s²). All occurred at
+**1, 2 or 3 ms modulo the 10 ms control period**, with 120 samples in each of
+those phases. The 100 Hz IMU sampled at phase zero and saw **none** of them.
+At all 2,040 matched published sample instants in that interval, the native
+IMU agreed with the actual instantaneous sensor component to numerical
+precision. Thus the missing response is a **sampling/aliasing problem** in
+this simulator/control setup: acceleration exists between published samples.
+It is not evidence that the underlying physics never accelerated the rover,
+or that the ROS bridge erased those values.
+
+Integrating the complete physics-step IMU component matched all four measured
+speed changes. A temporary **1,000 Hz** IMU test then sampled every physics
+step and recovered all **360** pulses:
+
+| Event | Actual X speed change m/s | 100 Hz native IMU integral m/s | 1,000 Hz native IMU integral m/s |
+| --- | ---: | ---: | ---: |
+| Forward start | +0.299999984 | −2.05e-9 | +0.299999984 |
+| Forward stop | −0.299999984 | +1.81e-9 | −0.299999984 |
+| Reverse start | −0.299999984 | +2.05e-9 | −0.299999984 |
+| Reverse stop | +0.299999984 | −1.93e-9 | +0.299999984 |
+
+The two rate tests are separate live trajectories; the agreement is between
+each run's own measured motion and native sensor integral. This is not an
+identical-input estimator tuning comparison. Native sample intervals were at
+most 10 ms / 1 ms respectively. The 1,000 Hz run overrides only the temporary
+sensor YAML rate and corresponding `mapping.imu_time_inte=0.001`; sensor noise,
+estimator noise, LiDAR, physics and drivetrain configuration remain unchanged.
+Neither 1,000 Hz nor a new filtering policy is an adopted production default.
+
+The Gazebo backend actually loaded during the instrumented test was recorded
+from process library mappings: **gz-physics DART plugin 7.9.0 / DART 6.13.2**;
+the observer built against **Gazebo Sim 8.15.0**. Earlier speculative concern
+that DART might not report contact acceleration is not established: the actual
+IMU sensor component contains the correct impulses. Some separately requested
+`base_link` ECM velocity/acceleration components retain stale last values when
+pose stops changing; do not use their full-window integrals as truth. The
+sensor component and actual pose are scored independently.
+
+The observed behavior is consistent with the upstream discussion of
+[IMU downsampling/aliasing](https://github.com/gazebosim/gz-sensors/issues/490).
+That report is corroborating context, not a tested production patch. Filtering
+only an already-published all-zero 100 Hz acceleration signal cannot recover
+the missed pulses; any anti-aliasing correction must act before those samples
+are discarded, or the acquisition rate must retain the physics-step signal.
+
+### Why estimator accuracy is still unresolved
+
+The live 1,000 Hz experiment recorded **35,530 native IMUs**, but only **34,815
+ROS observer IMUs**, with a maximum observed gap of **189 ms**. All shared
+timestamps had exactly matching measurement values. Live Point-LIO still
+emitted tilt, but neither these observer counts nor finite output establishes
+which messages the estimator received. **Do not conclude that corrected IMU
+sampling fails to fix tilt from this live result.** A clean ingestion test is
+still required; the earlier progress update describing remaining tilt was an
+observation, not a valid causal conclusion.
+
+To prepare a complete-input experiment, the probe serialized the actual saved
+native measurements to ROS Imu. Every header, measurement and covariance field
+was checked against all **34,815** corresponding captured ROS messages; all
+matched. Original ROS payload bytes were retained where available. Only missing
+observer messages were filled from recorded native values, with original
+acquisition stamps. No interpolation, averaging, fabricated motion, truth
+input or restamping was used. The diagnostic capture clips spawn/settling and
+covers **5.000–35.511 s**, containing **30,512 IMUs and 335 original ROS clouds**.
+This reconstruction is not a production converter or proof of healthy live
+delivery. Its complete provenance is saved with the capture.
+
+An isolated replay at requested 0.25x used the existing traced estimator and
+strict native callback counters. It sent all **30,512 / 335**, but received
+only **30,505 / 335**. The runner correctly exited **1** and marked the result
+`FAIL: sensor callback counts differ from replay input`; estimator teardown
+exited **0**. **Exclude its pose metrics from corrected-input accuracy claims.**
+The next replay should add a test-only receipt acknowledgement/barrier so the
+publisher waits for each accepted callback before sending the next message.
+Keep stamps/order unchanged, fail on a missing acknowledgement, and never
+resend or weaken the count assertion to force a pass. This test-only diagnostic
+work is within the lead's existing continuation authorization.
+
+### Artifacts, commands, failures and next gate
+
+All new executable work is ignored under
+`Rover/artifacts/localization/d2-acceleration/`. Important files are
+`capture_ramp.py`, `analyze_ramp.py`, `observer/observer.cpp`, the temporary-world
+shim under `observer-bin/`, `loaded-physics-libraries.json`, per-run original
+sensor captures/full pose/clock/commands/logs and `ramp-summary.json`.
+`ramp-physics-bound/sampling-closeup.png` / `.pdf` and the corresponding
+1,000 Hz figures were generated and the 100 Hz closeup visually checked.
+
+Inside `f3c1455b7984`, source ROS Jazzy and `Rover/install/local_setup.bash`:
+
+```bash
+python3 Rover/artifacts/localization/d2-acceleration/capture_ramp.py \
+  ramp-native --domain 220 --landmarks
+python3 Rover/artifacts/localization/d2-acceleration/capture_ramp.py \
+  ramp-physics-bound --domain 222 --landmarks --observe
+python3 Rover/artifacts/localization/d2-acceleration/capture_ramp.py \
+  ramp-1000 --domain 223 --landmarks --observe --imu-rate 1000
+python3 Rover/artifacts/localization/d2-acceleration/analyze_ramp.py \
+  Rover/artifacts/localization/d2-acceleration/ramp-physics-bound
+```
+
+These commands need new run names to avoid overwriting evidence. Observer
+build and exact failed-replay reproduction are in the continuation handoff.
+
+- Three useful live captures and analyses exited **0**. All live managed
+  Gazebo/spawner/C&C/estimator processes exited **0**, with no remaining
+  temporary worlds. Those capture PASS labels refer to acquisition/smoke
+  checks, not localization acceptance.
+- Initial observer build exited **2** due to Gazebo component header names;
+  corrected build exited **0**. The first attached-observer capture,
+  `ramp-physics`, exited 0 but recorded no physics rows because a default-valued
+  IMU component query did not match the configured SDF sensor. It is invalid
+  for physics diagnosis. Enumeration by component type fixed the passive
+  observer; `ramp-physics-bound` is the usable trace. Logs are retained.
+- Initial native-to-ROS byte comparison exited **1** on arbitrary CDR alignment
+  padding at bytes 25–27; decoded messages were equal. The corrected check
+  verifies every decoded field and preserves original captured byte buffers;
+  preparation exited **0**. This was a diagnostic serialization issue, not
+  changed sensor values.
+- A Docker health-check approval review timed out; a bounded retry succeeded.
+  The container was found stopped after an interruption and restarted, not
+  rebuilt. No work remains blocked by that review.
+- Production source/configuration and the two approved patches are unchanged.
+  No map-deletion cleanup patch, estimator math correction, permanent sensor
+  rate change, tuning, commit or push was made.
+
+**Next:** complete the acknowledged, loss-free native-data replay, then assess
+whether correct acceleration removes the false bias/tilt. Review a production
+solution to simulation aliasing separately: retaining a 1,000 Hz stream has
+resource implications; pre-publication anti-aliasing or motor-model changes
+would need explicit design/ownership review. Hold D3 and all later gates.
+
+Final handoff checks: sensor/calibration suite **46 passed, 11 opt-in lifecycle
+cases skipped** again; full colcon/lifecycle suites were not repeated for this
+diagnostic-only change. Python syntax, whitespace, sampling/integral assertions
+and the failed replay's exact count exclusion passed. Production config/patch
+SHA-256 fingerprints were unchanged; patch helper verified only the two approved
+patches. Process inspection found no remaining simulation/estimator/C&C test
+processes. All useful live captures reported no temporary worlds remaining.
+
+**STOP — requested fresh-chat handoff prepared; sampling fault confirmed,
+corrected-input estimator verification remains incomplete.**
+
+## 2026-12-03 — D2 complete native-input replay delivery checkpoint
+
+**Delivery verification PASS; D2 remains PARTIAL.** The lead requested continued
+troubleshooting using `localization_acceleration_handoff.md`, first establishing
+complete estimator input delivery for the recorded native-data replay while
+preserving approvals and review gates. Existing authorization covers this
+test-only receipt barrier, isolated instrumentation and controlled replay.
+No production correction, permanent default, noise change, architectural
+decision, commit, push or PR was made. D3 and all later components remain held.
+
+### Implementation and delivery evidence
+
+Only the ignored isolated traced source and replay harness were changed:
+`d2-followup/trace/src/point_lio/src/laserMapping.cpp` optionally writes a receipt
+after accepted IMU/cloud buffer insertion; `d2-followup/replay_benchmark.py`
+supports `--receipt-barrier`. A per-run regular file selected by
+`D2_RECEIPT_PATH` reports sequence, kind, original integer acquisition timestamp,
+cloud callback count and IMU callback count. Replay permits one input in flight
+and waits up to **10 monotonic wall seconds** for the matching complete line.
+It retains original acquisition spacing after receipt, with no catch-up bursts,
+resend, synthesis, interpolation, restamping or count relaxation. Sensor QoS,
+estimator math, state assignments and map decisions are unchanged.
+
+Receipts establish **accepted callback insertion**, not that each individual
+sample was integrated correctly. Final native callback counters, input sequence
+hash and output assertions remain separate requirements. This controlled,
+per-input-flushed replay is not a live delivery or throughput benchmark.
+
+All new paths below are under ignored `Rover/artifacts/localization/`:
+
+| Run / check | Exit | Observed result |
+| --- | ---: | --- |
+| Isolated one-job C++17/assertions build | 0 | One package, 29.6 s; existing upstream/compiler warnings retained in `d2-acceleration/receipt-tooling/build.log`. |
+| `replay-native-1000-ack-prefix`, domain 225 | 0 | Three recorded seconds: 3,001 IMUs / 33 clouds, all 3,034 receipts, 30 valid poses, complete post-initialization coverage; 18.591 wall s, estimator exit 0. |
+| `replay-native-1000-ack-full`, domain 226 | 1 | Diagnostic reader rejected a partial receipt row at sequence 17,925. A teardown assertion then prevented standard JSON output. Raw logs/trace/receipts and `failure-summary.json` retained; no accuracy result accepted. |
+| Deterministic split-row/empty-EOF check of actual receipt reader | 0 | Corrected reader retains fragments until newline within the same deadline; `receipt-tooling/partial-read-check.json`. |
+| `replay-native-1000-ack-prefix-v2`, domain 227 | 0 | Same strict 3,001 / 33 counts, 30 poses, 18.295 wall s; estimator exit 0. |
+| **`replay-native-1000-ack-full-v2`, domain 228** | **0** | **30,512 IMUs / 335 clouds**, every one of **30,847** receipts checked; estimator exit **0**. **186.272 wall s** for **30.511 recorded s**, effective 0.163798 simulation seconds per wall second. |
+| `replay-ack-timeout-control`, domain 229, old diagnostic binary without receipt support | 1 expected | One-second deadline rejects missing receipt after exactly one sent/received IMU, zero clouds, no resend or advance; estimator exit 0. Control assertion/wrapper exits 0. |
+| `analyze_ack_replay.py` | 0 | Independently rechecks every full-run receipt and input hash before native/full-truth orientation and state-trace scoring; standalone figure generated and visually inspected. |
+
+The full-run reader failure was a **diagnostic file-reading defect**, not a
+demonstrated missing sensor input. The reader saw
+`17925 imu 22729000000 195 17` before the line's remaining bytes/newline were
+flushed at a stdio buffer boundary. The retained complete file ends with
+`17925 imu 22729000000 195 17730`; final native counters are 195 clouds / 17,730
+IMUs. The corrected reader accumulates partial lines and preserves failure JSON
+instead of asserting during teardown. Native exit status for that failed run
+was not persisted; do not infer it from the final counters. Its later passing
+retry used a new directory/domain; no old result was overwritten.
+
+Accepted input covers **5.000–35.511 s**, retaining all **360** recorded native
+acceleration pulse samples and all **335 original ROS clouds** in the prepared
+capture. It is exactly the same input sequence as the rejected seven-missing-IMU
+unacknowledged run, SHA-256
+`ef27f69b472ab5c1ef4246e78fc64b830579f255a08d93b2ecee64d1ca092ec0`.
+No new native-to-ROS reconstruction or measurement alteration was needed.
+
+### Output and residual tilt with complete callback delivery
+
+All **332** output poses are finite with normalized quaternions and strictly
+increasing stamps, covering **5.272999999–35.454999999 s**. Each matches an
+original cloud within 1 ns. The first three clouds precede initialization output;
+**all remaining 332 clouds, including the final pending cloud, have output**.
+Maximum output gap is 180.999999 ms, preserving the recorded cloud stream's
+coverage rather than assuming a perfectly periodic acquisition. The first 30
+poses exactly match the corrected short prefix in all position/quaternion
+values. Fresh output is about 10.967 Hz; none is fabricated between scans.
+
+| Measurement | Observed result |
+| --- | ---: |
+| Native/simulator pitch at output stamps | Approximately 1e-8 to 5e-8 degrees, effectively level |
+| Estimated minimum pitch | **−0.445804895° at 21.910 s** |
+| Estimated final pitch | **+0.000125881°** |
+| Full-orientation error after one initial rotation alignment, max / final | 0.445416° / 0.000617836° |
+| 3D position RMSE / max / final after one initial full pose alignment | 0.031691 / 0.070527 / 0.009803 m |
+| Planar position RMSE / max / final with the existing initial yaw/XY alignment | 0.007044 / 0.016197 / 0.009663 m |
+| Actual planar travel in scored output interval | 3.498283 m |
+| Saved simulator truth maximum interval | 19 ms; no truth extrapolation needed for scored outputs |
+
+The pre-motion segment contains **86** poses before the first significant
+recorded acceleration at **13.151 s**. Simulator full position and orientation
+are exactly unchanged there. Estimated pitch ranges from −0.000484131° to
+−0.000389293°, changing −7.9422e-5° from first to last. This stationary portion
+is stable compared with the later transient; it is distinct from the earlier
+120-second stationary control.
+
+The correct recorded acceleration and complete callback delivery **do not
+eliminate every false pitch excursion in this short experiment**. This does
+not establish a remaining Point-LIO algorithm defect: individual propagation
+timing/consumption, initialization, matching geometry and filter settings are
+not isolated. It also does not show that the original 15-minute moving-run
+drift is fixed or that the earlier 100 Hz and this 1,000 Hz trajectories form
+an identical-input comparison. No mission accuracy threshold has been approved.
+
+### Existing state trace inspected before selecting another test
+
+All **332** output clouds have complete before-prediction, before-LiDAR and
+after-LiDAR state groups; all **332** LiDAR updates report success. Internal
+after-update and published quaternions agree to about **1.7e-21 rad**. There
+are **zero negative scan prediction intervals** and **zero map shifts/evictions**
+in this replay. This does not rule out errors inside individual IMU prediction
+intervals, which these scan-level trace groups do not enumerate.
+
+At peak false pitch, cumulative adjacent Euler-pitch changes are
+**−0.104736° from prediction** and **−0.341069° from LiDAR corrections**. Gyro Y
+bias is **+0.000674376 rad/s**. That scan goes from −0.445696° before prediction
+to −0.449244° before LiDAR and −0.445805° after LiDAR, with 228 effective
+features among 234 scan points. The maximum learned absolute gyro Y bias is
+**0.000696713 rad/s**; raw gyro Y across the input window stays below
+**1.17e-7 rad/s**. Bias state does not change during traced prediction, consistent
+with the native `raw gyro - learned bias` propagation behavior. LiDAR updates
+also recover much of the accumulated tilt later: over the full trace, summed
+prediction/LiDAR pitch changes are **−0.139464° / +0.139590°**. These are
+near-level straight-course Euler-pitch diagnostics, not a general additive
+rotation decomposition or proof of the remaining cause.
+
+### Reproduction, regressions and next gate
+
+Container **`f3c1455b7984`** was already running; no restart/rebuild of the
+container was needed. Branch/HEAD remain `localization` / `453ff77134bd516f9b81e4fc46dfde0a68fddfcb`.
+Inside that container, from `/workspaces/Payload26_27`, source ROS Jazzy and the
+existing rover install. Build only the isolated overlay as documented in
+`d2-acceleration/receipt-tooling/README.md`. Accepted full command:
+
+```bash
+python3 Rover/artifacts/localization/d2-followup/replay_benchmark.py \
+  ../d2-acceleration/replay-native-1000-ack-full-v2 \
+  --capture Rover/artifacts/localization/d2-acceleration/native-complete-1000 \
+  --domain 228 --speed 0.25 --receipt-barrier \
+  --binary /workspaces/Payload26_27/Rover/artifacts/localization/d2-followup/trace/install/point_lio/lib/point_lio/pointlio_mapping \
+  --params '{"cube_side_length":100.0,"mapping.imu_time_inte":0.001}'
+python3 Rover/artifacts/localization/d2-acceleration/analyze_ack_replay.py \
+  Rover/artifacts/localization/d2-acceleration/replay-native-1000-ack-full-v2
+```
+
+Choose new run names/domains for retries. Important accepted artifacts are
+`input-receipts.txt`, `measurements.json`, `odometry.json`, `state-trace.txt`,
+`accuracy-summary.json` and the visually inspected `accuracy-results.png` /
+`.pdf`. `receipt-tooling/` retains before files, exact source/harness diffs,
+fingerprints, build/regression logs and controls. These diagnostics still depend
+on ignored earlier captures/helpers and are not clean-clone G tooling.
+
+The existing sensor/calibration suite passed **46 tests**, with **11 opt-in
+Gazebo lifecycle cases skipped**. Python syntax and whitespace checks passed.
+The production patch helper verified exactly the two approved patches; shared
+and simulation YAML/patch SHA-256 fingerprints remain unchanged. Normal colcon
+and full live lifecycle suites were not repeated for diagnostic-only work;
+their previous results remain historical. No production sensor rate, filter
+covariance, geometry, map logic, launch or TF ownership changed. The proposed
+map-deletion patch remains unapplied/untested. All passing replays and the
+expected-timeout control shut down their estimator with exit 0.
+Final process inspection found no remaining localization replay, estimator,
+simulation or C&C test processes. No temporary world was created by this replay.
+
+**Decision required:** review this completed delivery/short accuracy checkpoint
+before selecting another test. Recommend a focused test-only audit of actual
+per-IMU propagation timing/consumption and LiDAR residuals around **19–22 s**
+before geometry/noise changes. No dependent experiment was selected or started.
+Production remedies for the confirmed 100 Hz aliasing retain their separate
+design/ownership review gate. **D2 remains PARTIAL; hold D3 and all later work.**
+
+**STOP — complete recorded estimator input delivery established; residual
+transient documented and traced; awaiting checkpoint review.**
+
+## 2026-12-03 — D2 requested two-minute accumulated-error comparison
+
+**Requested comparison complete; both delivery gates PASS; D2 remains PARTIAL.**
+The lead asked whether the residual pitch is noise, whether filtering is useful,
+whether approximately 0.45° is minor, and requested accumulated errors from a
+shorter run. The lead explicitly selected **120 seconds**. Continued test-only
+recording/replay approval covers this paired experiment. No added smoothing,
+noise/tuning change, production sampling remedy, vendor correction or later
+component was implemented. No commit, push or PR was made.
+
+### Noise/filter interpretation and test design
+
+Both configured simulated IMU noise standard deviations and LiDAR injected
+range noise remain **zero**, including the temporary capture IMU YAML. This
+rules out deliberately injected Gaussian sensor noise as the explanation;
+finite precision, discretization, model/timing mismatch and scan matching
+remain possible sources of deterministic estimation error. The existing
+Point-LIO IMU-input path already uses its error-state Kalman filter; nonzero
+filter covariance settings describe estimator uncertainty and do not inject
+sensor noise. The existing trace shows LiDAR corrections changing tilt/bias,
+followed by prediction using raw gyro minus learned bias. The exact reason for
+those residuals/corrections remains unresolved. Extra smoothing of published
+pitch would not correct the internal bias/map/state. Pre-publication filtering
+before 100 Hz downsampling is a separate possible anti-aliasing remedy, not a
+tested or adopted correction here.
+
+One native **1,000 Hz** recording used the existing headless landmark fixture,
+model-derived extrinsics, C&C gateway, temporary 100 m map cube, 0.5 m voxels
+and repeated gradual ±0.3 m/s ramps. The helper is the ignored
+`d2-acceleration/capture_accumulation.py`, copied from `capture_ramp.py` with
+only repeated steps, a bounded simulation-duration stop and metadata/CLI
+changes; `capture-accumulation.diff` retains the exact difference. Commands
+remain wall-time scripted; actual acquisition stamps and simulator truth
+determine measurement duration and motion. Capture stopped during a zero-command
+phase after **120.338 simulation seconds / 122.167 wall seconds** of observation.
+Its production estimator output is acquisition/smoke evidence only, not the
+accepted accuracy comparison.
+
+The replay window is exactly **5.000–125.000 s**, after physical settling.
+`prepare_accumulation_pair.py` checks every decoded header/measurement/covariance
+field against **126,164** observed ROS IMUs, preserving original ROS bytes where
+present and filling observer gaps only with actual recorded native values.
+The live ROS observer's maximum gap was **88 ms**; native acquisition was
+complete at **1 ms**. No interpolation, averaging, invented motion or restamping.
+
+The two paired captures contain the **same 1,320 original ROS clouds**, same
+truth/trajectory and initial acquisition epoch. Full rate retains **120,001**
+native IMUs; the **100 Hz phase control** selects **12,001 actual recorded
+samples** at `stamp_ns % 10,000,000 == 0`, matching the publication phase
+established in the physics investigation. This is a recorded sample-selection
+control, not a second independently generated live sensor run. Full-rate data
+contains **1,935 significant X acceleration pulse samples**; the phase-zero
+control contains **zero**. The threshold is 1e-4 m/s² and is diagnostic only.
+
+Both replays run serially through the existing receipt barrier and the same
+isolated traced binary, at requested speed 1x with the existing ≤0.5x startup
+pacing. `query_accumulation_params.py` read back all **41 actual parameters**
+in each running estimator. The **only parameter difference** is the matching
+`mapping.imu_time_inte`: **0.001 / 0.01 s**. All filter covariances, geometry,
+extrinsics, map, input mode and output settings agree. This does not measure
+live compute capacity: one-input receipt pacing deliberately slows delivery.
+
+### Execution and complete delivery
+
+All experiment paths below are relative to ignored
+`Rover/artifacts/localization/d2-acceleration/`.
+
+| Command/run | Exit | Actual result |
+| --- | ---: | --- |
+| `capture_accumulation.py accumulation-120-native --domain 230 --landmarks --duration 120 --imu-rate 1000` | 0 | Native/ROS recording, full truth and commands retained; C&C, estimator, spawner and Gazebo all exit 0; no temporary worlds remain. |
+| `prepare_accumulation_pair.py accumulation-120-native accumulation-120-pair --duration 120` | 0 | Complete native window, all 126,164 shared ROS messages field-identical, paired 120,001/12,001 IMUs and identical 1,320 clouds. |
+| `accumulation-120-replay-1000`, domain 231 | 0 | **120,001 IMUs / 1,320 clouds**, **121,321 exact receipts**, zero resend, **1,317 valid increasing normalized poses**, complete post-initialization cloud coverage; **336.360 wall s**, estimator exit 0. |
+| `accumulation-120-replay-100`, domain 232 | 0 | **12,001 IMUs / 1,320 clouds**, **13,321 exact receipts**, zero resend, **1,314 valid increasing normalized poses**, complete post-initialization cloud coverage; **156.799 wall s**, estimator exit 0. |
+| `query_accumulation_params.py`, once in each domain | 0 / 0 | 41 effective values match intended settings in both runs; only IMU interval differs. |
+| `analyze_accumulation_pair.py` | 0 | Every original input receipt and sequence hash independently checked; identical-cloud hash verified; common-window full-truth scoring, JSON/CSV/NPZ and standalone PNG/PDF generated. |
+| Independent standard-library CSV aggregation | 0 | Both position RMSE/max/final values agree with the JSON summary to 1e-12 m. |
+| Existing sensor/calibration pytest suite | 0 | **46 passed, 11 opt-in lifecycle tests skipped**, 0.49 s. |
+
+The identical original cloud sequence SHA-256 is
+`3e73585cfbab4b4a8d58df9a28b7e20a803cf1561a8acb7b73a44d961319f14a`.
+The full-rate estimator initializes output after three clouds; the 100 Hz
+control after six. Scoring uses only the **1,314 common cloud stamps** within
+1 ns of the original stamps: **5.546–124.910 s**, **119.364 s** of valid common
+output. All post-initialization clouds have output in each run, including the
+final cloud. No map shifts/evictions occurred. No failed replay or weakened
+assertion was needed in this experiment.
+
+### Accumulated errors on the same course
+
+Each estimate receives one initial full rotation/translation alignment at the
+same first common cloud; no later realignment or full-trajectory fit. Native
+IMU and simulator pitch stay below about **5.5e-8°**. Actual travel in the
+scored window is **19.371523 m** through repeated forward/reverse motions.
+Full simulator truth has at most **19 ms** sample gaps; all scored truth is
+interpolated within the recorded interval, with no extrapolation. The end of
+the fixed replay window is not claimed to be a stationary closed-path endpoint.
+
+| Common-window metric | 100 Hz phase control | Complete 1,000 Hz |
+| --- | ---: | ---: |
+| 3D position RMSE | **0.056143 m** | **0.064057 m** |
+| 3D position max | **0.118299 m** | **0.145170 m** |
+| 3D position final | **0.079605 m** | **0.107580 m** |
+| Planar position RMSE | 0.015680 m | 0.053640 m |
+| Maximum absolute height error | 0.113634 m | 0.074720 m |
+| Final signed height error | −0.074667 m | −0.056128 m |
+| Maximum absolute initially aligned pitch error | **0.554556°** | **0.474138°** |
+| Final initially aligned pitch error | −0.440401° | −0.315828° |
+| Maximum absolute raw native estimated pitch | 0.554946° | 0.474606° |
+| 10-second relative position RMSE | 0.083338 m | 0.098163 m |
+| 10-second relative orientation RMSE | 0.401710° | 0.279250° |
+
+Both relative-pose metrics use the same **1,204 pairs** and actual matching
+truth intervals; these clouds yield 10-second intervals to floating-point
+precision. RMSE in the table is sample-weighted on identical cloud stamps;
+time-weighted 3D RMSE is also retained in JSON. Different numbers in the
+replay runner's planar-only metrics are a distinct XY/yaw alignment, not 3D
+errors. The table uses the independently scored common full-pose alignment.
+
+The result is **mixed**, not an overall accuracy improvement. Retaining the
+correct acceleration reduces peak pitch, height error and relative orientation
+error on this course, but **3D position RMSE is 14.1% worse**, with worse planar
+and final position errors. A pulse-missing control producing smaller position
+error on one course does not make its inertial measurements physically correct.
+Complete callback availability still does not prove correct integration of
+every IMU interval. The remaining filter/propagation/matching cause is not
+isolated by this rate comparison.
+
+The inspected `accumulation-120-comparison/accumulation-comparison.png` / `.pdf`
+shows repeated motion-linked pitch and position excursions rather than
+several-degree secular tilt growth within these two minutes. Full-rate 3D
+RMSE in successive 30-second blocks is **0.033667, 0.083493, 0.064274,
+0.064644 m**; control blocks are **0.046049, 0.067973, 0.054834, 0.053435 m**.
+The first complete-rate pitch excursion is largest; later blocks stay below
+approximately 0.33° while repeating. This is bounded behavior observed only
+over this short repetitive course, not proof of a 15-minute bound, acceptance
+on sparse terrain or hardware performance. Whether these angle/position
+errors are minor enough depends on mission tolerances that are still unagreed.
+
+### Reproduction and review gate
+
+Inside container `f3c1455b7984`, from `/workspaces/Payload26_27`, source
+`/opt/ros/jazzy/setup.bash` and `Rover/install/local_setup.bash`. The capture and
+preparation commands above require the full script paths under
+`Rover/artifacts/localization/d2-acceleration/`. Replay command template:
+
+```bash
+python3 Rover/artifacts/localization/d2-followup/replay_benchmark.py \
+  ../d2-acceleration/NEW-RUN \
+  --capture Rover/artifacts/localization/d2-acceleration/accumulation-120-pair/1000 \
+  --domain 231 --speed 1 --receipt-barrier \
+  --binary /workspaces/Payload26_27/Rover/artifacts/localization/d2-followup/trace/install/point_lio/lib/point_lio/pointlio_mapping \
+  --params '{"cube_side_length":100.0,"mapping.imu_time_inte":0.001}'
+```
+
+For the control use paired capture `100`, interval `0.01` and unused domain.
+Choose new run names/domains and run serially. While each replay runs, use
+`query_accumulation_params.py --domain DOMAIN --rate RATE --source SOURCE
+--output RUN/effective-parameters.json`. Analysis:
+
+```bash
+python3 Rover/artifacts/localization/d2-acceleration/analyze_accumulation_pair.py \
+  Rover/artifacts/localization/d2-acceleration/accumulation-120-native \
+  Rover/artifacts/localization/d2-acceleration/accumulation-120-pair \
+  Rover/artifacts/localization/d2-acceleration/accumulation-120-replay-1000 \
+  Rover/artifacts/localization/d2-acceleration/accumulation-120-replay-100 \
+  Rover/artifacts/localization/d2-acceleration/NEW-COMPARISON
+```
+
+`accumulation-120-comparison/` contains `comparison-summary.json`, the inspected
+figure, `error-series.csv` and compressed arrays. Paired provenance, individual
+native counters/receipts, parameters, process profiles and raw logs remain
+beside them. `accumulation-120-tool-input-sha256.json` fingerprints helpers and
+inputs. The tools still depend on earlier ignored helpers/fixtures and do not
+complete G's clean-clone tooling.
+
+No full colcon or live lifecycle regression suite was repeated for these
+diagnostic-only helpers; earlier results remain historical. Production source
+and shared/simulation YAML/patch fingerprints remain unchanged, and the patch
+helper still verifies only the two approved patches. The proposed deletion-box
+patch remains unapplied/untested. No production sampling/default/noise/filter
+change, TF/ownership implementation or D3 work was made.
+Python syntax and whitespace checks passed. Final process/world inspection
+found no remaining managed test processes or temporary worlds; machine-readable
+`cleanup-check.json` and `independent-check.json` are retained with the comparison.
+
+**Next review:** assess these measured centimeter-scale errors against mission
+needs and review a focused per-IMU propagation/scan-matching residual audit
+before deciding whether tuning is warranted. A production anti-aliasing/rate
+remedy retains its separate design/ownership gate. No additional experiment or
+filter has been selected. **D2 remains PARTIAL; hold D3 and later components.**
+
+**STOP — requested two-minute accumulated-error comparison complete; sampling
+correction alone has not established overall localization accuracy improvement.**
+
+
+## 2026-12-03 — lead decision: retain 100 Hz and proceed to D3
+
+The lead explicitly directed: **“keep 100 hz and proceed”**, expressing the
+Raspberry Pi resource preference. Production `imu.yaml` was already 100 Hz and
+`point_lio_sim.yaml` already used `mapping.imu_time_inte=0.01`; both are retained.
+The 1,000 Hz runs remain diagnostics. No on-Pi cost/overload conclusion follows
+from that preference or from the receipt-paced VM tests.
+
+**D2 remains PARTIAL with an approved deferral of further tuning/investigation.**
+The confirmed simulation acceleration aliasing, remaining tilt/accuracy issues
+and map-deletion draft stay open for later review. This decision authorizes D3
+launch/startup integration without adopting a sampling remedy, noise/filter
+change, 100 m diagnostic cube as a production default or a vendor patch. It does
+not mark localization accepted or approve E/F/G decisions. Existing standalone
+view/C&C defaults and all later ownership/TF/canonical-output gates remain.
+
+## 2026-12-03 — D3 100 Hz launch/startup implementation checkpoint
+
+**Implemented and nominal/fault checks completed; D3 PARTIAL pending checkpoint
+review.** The lead authorized proceeding at 100 Hz with D2 accuracy/sampling work
+deferred. This component adds startup integration; it does not finish canonical
+odometry/TF, independent wheel verification or mission acceptance. Review the
+one-shot readiness criterion and full-restart clock-reset limitation below
+before E. D2 is still PARTIAL with approved deferral; E/F/G retain their gates.
+
+### Implementation and runtime contract
+
+- `Rover/launch/localization/point_lio.launch.py`: shared estimator-only launch,
+  with configurable clock domain, sensor topics, parameter files, authoritative
+  sensor config paths, debug clouds, startup deadline and freshness limit.
+  It launches no simulator or drivers. It composes the existing shared and
+  simulation YAML with model-derived fixed extrinsics. IMU interval is derived
+  from the selected sensor config (**0.01 s at 100 Hz**) and ring count from the
+  LiDAR config. No filter/noise/map default is changed; the production **200 m**
+  cube is retained. A configured model is expanded even for externally supplied
+  drivers; physical driver/schema/calibration qualification remains future work.
+- `Rover/launch/localization_sim_launch.py`: separate opt-in simulation bringup.
+  Both sensors are enabled, existing controllers activate, and the existing
+  C&C source/gateway start only after controller success and estimator readiness.
+  Keyboard/scripted modes are reused. Sensor or estimator process exit observed
+  before that point prevents late command startup. No mission-manager package,
+  recovery policy or new production estimator logic is introduced.
+- `Rover/launch/robot_model.py`: moves the existing authoritative sensor config
+  readers to shared launch code, retaining their public names in the view launch
+  for existing callers/tests. Model expansion and calibration use the same
+  geometry as actual simulator bringup; no fixed transform is duplicated.
+- `Rover/scripts/checks/check_localization.py`: one-shot, read-only startup/check
+  tool following the existing Python sensor-check workflow. It exits and does
+  not run a background supervisor. Input validation reuses the verified simulated
+  sensor contract; native pose validation checks frames, finiteness and quaternion
+  normalization. It checks live `imu_link <- lidar_link` TF against configured
+  extrinsics during launch. It publishes no commands, measurements, pose or TF.
+- `Rover/launch/simulation/view_rover_launch.py`: new opt-in
+  `shutdown_on_sensor_exit=false` is used only by localization. Required sensor
+  bridge exits/readiness failures log localization unavailable while preserving
+  Gazebo, `/clock`, robot state publisher and the independent bridge. The
+  standalone default stays **true**, preserving its original shutdown behavior.
+  The existing C&C launcher, drivetrain/model/world/sensor files are unchanged.
+
+The provisional startup criterion is **eight consecutive valid increasing
+acquisitions per required stream**, latest ROS acquisition and wall receipt
+within **0.5 s**, matching sensor TF, and eight native finite normalized poses.
+Both the freshness limit and **60 s monotonic wall deadline** are configurable.
+Source inspection verifies native odometry is published only after Point-LIO
+completes IMU initialization/gravity alignment and builds its initial map. The
+gate therefore uses actual initialized output, not a fixed sleep or a registered
+topic. It does **not** establish full callback ingestion, input continuity over
+the mission, accuracy, observability or recovery from earlier gaps. No pitch or
+roll bound/clamp exists; a valid **25°** pose is explicitly accepted in tests.
+
+The source is held uncommanded until the gate completes; nominal logs verify
+`PASS localization sensors` → native initialization/output →
+`PASS localization estimate` → existing C&C source activation. This is a startup
+gate, not a continuous driving/fault policy. After startup, required process exits
+are reported unavailable, but automatic command stopping, restart, recovery and
+estimator arbitration remain future mission-manager decisions. The on-demand
+checker returns nonzero for unavailable data. ROS launch can itself remain alive
+or return zero after a child readiness failure; its parent exit is not health.
+
+Output remains native `/aft_mapped_to_init` and `camera_init -> aft_mapped` TF.
+Existing wheel odometry and its `odom -> base_link` authority are unchanged.
+No canonical `/odom`, frame renaming/conversion, wheel fusion or E/F ownership
+implementation was added. Default flat-world geometry is unchanged; fresh
+initialized output there still does not establish usable translation.
+
+### Observed 100 Hz bringup and fault results
+
+All new forensic run paths below are under ignored
+`Rover/artifacts/localization/d3/`. Probes use the established headless GUI shim
+and temporary landmark corridor; they never feed truth into the estimator.
+The nominal scripted source requests zero, straight motion, zero, a turn, then
+zero. Actual motion is scored from full native simulator pose, not commands.
+
+| Scenario / retained run | Runner exit | Observed result |
+| --- | ---: | --- |
+| Nominal `nominal-100-v3`, domain 215 | 0 | Correct startup ordering; on-demand health exit 0; **0.511302 m actual XY travel / 0.738288 rad yaw range**; finite normalized native poses. |
+| Clean rerun `nominal-rerun-100`, same domain 215 | 0 | Fresh world/estimator epoch, gated startup and health pass; **0.507172 m / 0.752097 rad**. |
+| Missing IMU input topic `fault-missing-imu-v3`, domain 217 | 0 | Readiness child exits **1** at configured 4 s deadline; no estimator or C&C source starts. Actual simulator IMU, LiDAR and clock remain active. Exact expected nonzero child is accounted for, all children terminate. |
+| Missing LiDAR input topic `fault-missing-lidar-v3`, domain 218 | 0 | Same startup gate holds; existing raw streams/clock stay active. |
+| IMU bridge exit `fault-imu-exit-v3`, domain 219 | 0 | IMU stops, LiDAR and clock continue, simulation remains alive, localization logged unavailable; new health check exits **1**. |
+| LiDAR bridge exit `fault-lidar-exit-v3`, domain 220 | 0 | LiDAR stops, IMU and clock continue; health exits **1**. |
+| Estimator exit `fault-estimator-exit-v3`, domain 221 | 0 | Native output stops, both sensors and clock continue; health exits **1**. |
+| Pause/resume `fault-pause-v4`, domain 224 | 0 | Sensors/native estimates stop acquiring; simulation stamp freezes at 6.028 s while `/clock` may keep publishing it. Health exits **1** within a 3 s wall deadline, then exits **0** after resume within the configured 8 s bound. |
+| Time-only clock reset `fault-reset-v3`, domain 225 | **1, retained unmet expectation** | Clock rewinds and LiDAR resumes new-epoch stamps; **IMU does not resume during the observed window**. Native Point-LIO rejects regressing clouds and emits no new pose; health correctly exits **1**. The probe's expectation that both raw sensors would immediately continue fails. No assertion was relaxed to turn this into a pass. |
+| Full restart after reset `post-reset-restart-100`, same domain 225 | 0 | Fresh full bringup restores IMU, clouds, clock and initialized poses; health exits 0, gated motion **0.423439 m / 0.727374 rad**; clean teardown. |
+
+The pause stamp above is recorded in the run metadata; exact acquisition rates,
+timing and counts remain in the raw JSON files. All three accepted nominal runs
+observed **10 ms median IMU intervals**, and live parameters confirmed
+`mapping.imu_time_inte=0.01`, `cube_side_length=200`, fixed extrinsics derived
+from the model, `extrinsic_est_en=false` and 11 scan lines. No 1,000 Hz default
+was introduced. These short motion runs are integration smoke tests, not a new
+accuracy benchmark or a Pi performance measurement.
+
+The clock-reset result is a concrete limitation: **use Ctrl+C and restart the
+full bringup for a fresh sensor and estimator epoch**. Pausing/resuming the same
+epoch is distinct and passed. No automatic reset/recovery or Gazebo/vendor fix
+was implemented. Earlier C checks of native gap/epoch behavior remain relevant;
+a one-shot successful check cannot certify all future input history.
+
+All accepted normal/fault tests return launch exit **0** after controlled
+teardown, with all child exits accounted for and no surviving PIDs or temporary
+worlds. Missing-input readiness children intentionally return **1**. The reset
+probe's failed raw-continuity assertion also tears down cleanly. Detailed
+outcomes are retained in `checkpoint-summary.json`; the sequential runner's
+earlier `fault-summary.json` is an interrupted historical attempt, not an
+all-passing summary.
+
+### Builds, regressions, failures and reproduction
+
+Normal scoped build in `Rover/` used one compiler job, symlink install, C++17
+and `-D_GLIBCXX_ASSERTIONS`: **exit 0, two packages, 3.19 s**. Existing native
+compiler warnings remain in `d3-build.log`; no new vendor source was compiled.
+Normal `colcon test --base-paths src --return-code-on-test-failure` and
+`colcon test-result --verbose` exit **0**, reporting **37 tests, zero errors,
+failures or skips** (42.3 s). These logs are in `artifacts/localization/`.
+
+`python3 -m pytest Rover/tests/localization Rover/tests/sensors -q` exits **0**:
+**58 passed, 11 opt-in lifecycle cases skipped**, 0.56 s. This includes 12 new
+startup tests for true pitch acceptance, native pose invalidity, both freshness
+clocks, duplicate/regressing/invalid acquisitions, model/TF mismatch and malformed
+sensor TF. The separate opted-in launcher lifecycle suite passes **all 11
+cases**, exit **0**, 76.23 s, using the established headless fixture. It covers
+view-only/C&C, disabled sensors, bridge exit, early interrupts and terminal
+signal delivery. These are **headless process/lifecycle checks**, not fresh
+visual GUI acceptance or a fix for the earlier Qt-loading limitation.
+
+Retained diagnostic failures and corrections:
+
+- The first launch-argument inspection omitted the rover overlay and failed
+  package lookup; another Gazebo API inspection omitted ROS setup. Correctly
+  sourced retries pass. Neither inspection started the rover.
+- Initial nominal probes `nominal-100` and `nominal-debug` passed startup/health
+  but recorded no truth: the new probe used ROS `nanosec` on Gazebo's `nsec`
+  field. Only the ignored observer callback was corrected; no earlier motion
+  accuracy/result was accepted. Original failed logs/data remain.
+- Initial missing-input probe cleanup incorrectly demanded return 0 from an
+  intentionally failing readiness child; the corrected accounting admits only
+  that exact expected exit 1 and still requires every child to exit. Its next
+  attempt checked cloud counts before DDS discovery completed; a bounded wait
+  fixes the observer. `fault-missing-imu` and `-v2` remain excluded failures.
+- The first pause probe incorrectly required `/clock` message count to stop;
+  Gazebo publishes a constant stamp while paused. `fault-pause-v4` instead
+  requires that stamp to remain frozen, all sensor/pose acquisitions to stop,
+  bounded health failure, and resumed health success. `-v3` remains retained.
+- The malformed-TF test initially assumed `Transform()` had a zero quaternion;
+  this runtime defaults it to identity. The fixture now explicitly sets `w=0`;
+  validation rejects it. The original failed pytest log remains beside the
+  final passing log. Production TF validation was not weakened.
+- The reset expectation genuinely failed as described above and remains open.
+
+Inside the built container, from the repository root:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source Rover/install/local_setup.bash
+ros2 launch Rover/launch/localization_sim_launch.py
+# Existing scripted source:
+ros2 launch Rover/launch/localization_sim_launch.py \
+  input_mode:=scripted script_path:=/absolute/path/to/motion.yaml
+# On-demand observation (0 = pass; 1 = unavailable):
+python3 Rover/scripts/checks/check_localization.py --timeout 5
+```
+
+Run one localization bringup at a time. The shared launch for already-running
+simulated sensors/TF is `ros2 launch Rover/launch/localization/point_lio.launch.py
+use_sim_time:=true`; it starts no drivers or simulator. The source remains
+workspace-root launch/check tooling, following existing repository layout,
+without a new ROS package or custom estimator wrapper. Forensic reproduction
+uses `d3/probe_d3.py SCENARIO --run NEW-NAME --domain UNUSED-DOMAIN`; choose new
+names and preserve original results. Its headless/landmark dependencies remain
+ignored prior helpers; clean-clone benchmark tooling is still G.
+
+Documentation is updated in the repository README, localization config README
+and both current handoffs. Source/configuration, input defaults and the two-patch
+vendor stack are preserved; the proposed deletion patch is unapplied/untested.
+No commit, push, PR, 1,000 Hz adoption or further accuracy tuning was made.
+Final syntax/whitespace and two-patch helper checks pass. Shared/simulation
+parameter and approved-patch SHA-256 fingerprints match the preceding baseline;
+sensor configuration, model, world and drivetrain tracked files are unchanged.
+`d3/source-fingerprints.json` records the new launch/check/test sources, and
+`d3/cleanup-check.json` confirms no remaining managed D3/lifecycle processes or
+D3 temporary worlds. No fresh GUI validation or on-Pi benchmark was performed.
+
+**Review required:** the D3 startup implementation and provisional eight-sample,
+0.5 s freshness criterion; acceptance of full bringup restart after time reset.
+Keep D2's approved deferral explicit. Canonical body odometry/TF semantics and
+ownership remain **E**, followed by F/G; neither this readiness gate nor this
+launch is a claim that localization is complete or mission-accepted.
+
+**STOP — 100 Hz retained and launch integration checkpoint prepared; await
+D3 review before E and any further production/default/ownership decisions.**
+
+## 2026-12-03 — E1 native output semantics checkpoint
+
+**Authorization and scope.** After the D3 checkpoint and proposed E1 inspection,
+the lead said **“go.”** Proceeded with source inspection and native-output
+measurement only. Keep the 100 Hz decision, D2's approved deferral and D3's
+documented startup criterion/reset limitation. Advancing past D3 does not turn
+the failed time-reset continuity test into a pass or certify mission accuracy.
+E1 explicitly requires reporting before deciding conversion; no new vendor
+patch, production converter, controller parameter or TF ownership change was
+implemented. E2/F/G retain their gates.
+
+### Native contract: source and measured fields
+
+Selected source remains dfloreaa Point-LIO
+`a8e2d0d5090af97ead8dd4fac3d37cf3dbb33ff7` with approved patches 0001/0002 only.
+References below are paths inside `Rover/src/external/point_lio/`.
+
+| Field | Verified meaning and consequence |
+|---|---|
+| Topic/type | `/aft_mapped_to_init`, `nav_msgs/msg/Odometry`, published by `rover_point_lio`. `odom_only=false`; no `/odom` publisher. |
+| Frames | `camera_init` / `aft_mapped`; both names are configurable, but names do not change coordinates. |
+| Pose reference | Full 3D **IMU** position and orientation in the estimator's local world reference. `Estimator.cpp:401` maps a LiDAR point by `R_world_imu * (R_imu_lidar * point + t_imu_lidar) + p_world_imu`; `laserMapping.cpp:599` publishes this same filter position/quaternion. This is not the LiDAR pose. |
+| Initial reference | Initial position defaults to zero; configured gravity alignment initializes orientation (`laserMapping.cpp:855–880`, `IMU_Processing.hpp:143`). This is a local gravity-aligned estimator reference, without absolute world translation/heading. No Gazebo truth is fed to it. Initial body/IMU axes need not coincide with this frame on a tilted or rotated mount. |
+| Current mount | Expanded model and `/tf_static` confirm `base_link -> imu_link` is identity for the stock configuration. Thus current body/IMU poses coincide geometrically, but general conversion must compose the model-derived IMU-to-base transform. |
+| Linear twist | `laserMapping.cpp:620` copies `kf_input.x_.vel` unchanged. `Estimator.cpp:67` uses `d(pos_world)/dt = vel` and `d(vel)/dt = R_world_imu*(acc-ba)+gravity`, establishing **world-axis** velocity. It is not expressed in the declared child frame as canonical Odometry requires. |
+| Angular twist | Selected IMU-input mode copies `imu_last.angular_velocity`, **raw gyro in IMU axes**, not `gyro-bg`. Prediction subtracts estimated gyro bias; publication does not. This is a held sensor rate from an earlier IMU acquisition, not an independent angular-rate state evaluated exactly at the pose stamp. The gyro bias is not exposed in the native message. |
+| Covariance | With `odom_only=false`, neither pose nor twist covariance is assigned. Both remain default all-zero arrays. They are **unavailable**, not measured zero uncertainty. A downstream converter cannot reconstruct the missing filter covariance from these messages. |
+| Estimate stamp | With `publish_odometry_without_downsample=false`, uses `get_ros_time(lidar_end_time)`. Snapshot point offsets are zero, so this represents the cloud acquisition time, not wall publication time. Upstream double-to-integer conversion can truncate one nanosecond; retain the published native stamp in any converter. |
+| Native TF | Every native pose unconditionally broadcasts the same pose/stamp as `camera_init -> aft_mapped` (`laserMapping.cpp:674–692`). Parameter declarations have frame names but **no TF enable switch**. A per-node `/tf` remap can isolate native TF without another vendor change; that remap has not been tested/applied here. |
+
+**The alternate `odom_only=true` does not solve uncertainty.** Source inspection
+at `laserMapping.cpp:652–671` shows it always takes the position covariance from
+`kf_output`, even when the selected active mode is `kf_input`. It supplies fixed
+roll/pitch/yaw and twist entries rather than the active filter's complete
+covariance, and changes the topic to `/odom_corrected`. It is not enabled or
+runtime-tested as a remedy. Switching estimator modes to make that block use an
+active filter would be a material estimator change and still leave incomplete
+covariance and mixed velocity frames.
+
+The active input state (`Estimator.h:38`) has position at 0:3, right-perturbation
+SO(3) orientation at 3:6, world velocity at 12:15, and gyro bias at 15:18.
+`MTK::SO3::boxplus` right-multiplies by `Exp(delta)`
+(`include/IKFoM/IKFoM_toolkit/mtk/types/SOn.hpp:241`). Therefore exporting a raw
+6-by-6 filter block as ROS fixed-axis pose covariance would also be wrong:
+the angular tangent coordinates must be transformed, including cross terms.
+The internal covariance exists; the current ROS output does not expose it.
+No claim that provisional filter covariance is empirically calibrated follows
+from its mathematical availability. Angular-rate uncertainty also needs an
+explicit treatment of sensor noise, bias uncertainty, correlations and the
+held measurement time; do not insert arbitrary constants or assume an IMU
+all-zero covariance array is a measured noise model.
+
+### Completed 100 Hz motion measurement
+
+Ignored evidence root: `Rover/artifacts/localization/e1/`. `probe_e1.py` reuses
+D3's existing headless GUI stub, landmark corridor fixture, isolated ROS domain
+and Gazebo partition, normal startup gates, and existing scripted C&C. It adds
+read-only subscriptions for complete native/wheel messages, raw IMU messages,
+cloud headers, TF, static TF and the expanded model. No estimator instrumentation
+or measurement alteration was needed. Native Gazebo pose is observer truth only.
+
+Accepted full run: **`native-semantics-100-full-v3`**, ROS domain **226**, partition
+`d3-a7ca78deae4f47f19307b0dca94ef320`. Script: stationary, straight, stop, turn,
+stop, straight at the new heading, reverse, final stop. Its configured sequence
+is 20 simulated seconds; startup/health capture extends the recorded interval.
+The harness waits until the complete command interval, including negative
+velocity and final zero, has been observed. Actual measured travel was
+**1.342437 m XY**, yaw range **0.966397 rad**. This is a semantics check, not a
+new accumulated-error or terrain-accuracy comparison.
+
+Reproduction inside the existing built ROS container, from repository root:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source Rover/install/local_setup.bash
+python3 Rover/artifacts/localization/e1/probe_e1.py nominal \
+  --run NEW-UNUSED-NAME --domain UNUSED-DOMAIN
+python3 Rover/artifacts/localization/e1/analyze_e1.py \
+  Rover/artifacts/localization/e1/NEW-UNUSED-NAME
+```
+
+Run serially, use a new evidence directory and unused domain, and retain the
+existing forensic fixture dependencies. These ignored scripts are not a new
+production dependency or a clean-clone validation framework.
+
+| Observation | Completed-run measurement |
+|---|---|
+| Native output | **263** poses, acquisition stamps **2.273–26.091 s**, **11.000084 Hz**, strictly increasing. All pose/twist values finite; maximum quaternion norm error **6.66e-15**. Full XYZ/quaternion fields are retained, with no pitch clamp or 2D projection. |
+| Other observed messages | **2,618** raw IMUs, **288** cloud headers, **1,281** wheel odometry messages, **3,536** dynamic TF edges, **6** static TF edges. These observer counts are not an estimator input-completeness proof. |
+| Live parameter query | `use_imu_as_input=true`, `odom_only=false`, native frame names, gravity alignment true, `publish_odometry_without_downsample=false`, IMU interval **0.01 s**, cube **200 m**, model-derived fixed extrinsics and 11 scan lines all confirmed. Native publication is once per processed snapshot. |
+| Covariance | All **36 pose + 36 twist entries** are zero in every native message. No uncertainty was recovered or invented. |
+| Pose/TF equality | All **263** native stamps have native TF, with exactly equal XYZ/quaternion and stamp values. |
+| Cloud/pose stamps | **160** match exactly; **103** native stamps are **1 ns earlier** than the matching observed cloud. Source `common_lib.h:181` truncates the fractional double to integer nanoseconds. This is recorded, not hidden by observer restamping. |
+| Angular rate | All **263** angular vectors agree with a recent raw IMU within **2.50e-17 rad/s** per component; best matching samples were **1–10 ms earlier**. Repeated gyro values make the exact source sample ambiguous; source inspection establishes the use of `imu_last`. |
+| Post-turn translation | **75** moving samples with native yaw approximately **0.966 rad / 55.3°**. Median native linear vector **(0.06478, 0.09458, −0.00048) m/s**; rotating each sample into IMU/body axes gives median **(0.11554, −0.00589, −0.00035) m/s**. This demonstrates why frame renaming would create false sideways motion. |
+| Independent consistency check | Against the centered derivative of native position, median residual **0.02172 m/s** for the world-axis interpretation versus **0.12685 m/s** if those values are incorrectly treated as body-axis velocity. This checks internal semantics, not truth accuracy or velocity quality. |
+| Startup and teardown | Sensor/TF gate, native estimate gate and C&C order pass; independent health returns **0**; root launch and all **15** managed children exit **0**. No retained processes or temporary worlds. |
+
+Observed `/tf` publisher endpoints are `rover_point_lio`,
+`diff_drive_controller`, and `robot_state_publisher`. Observed dynamic edges are
+native `camera_init -> aft_mapped`, controller `odom -> base_link`, and four
+`chassis -> wheel` edges. Static edges match the robot model, including
+`base_link -> imu_link` and the LiDAR stand chain. The native and controller
+trees are separate; there is no canonical localization `/odom` or competing
+native parent for `base_link` in this unchanged setup. Native edge attribution
+is supported by its source and exact native-message equality. The Jazzy Python
+callback metadata exposes timestamps/sequence numbers, not a publisher GID;
+this probe does **not** claim a runtime per-edge GID ownership audit. E2 still
+must verify sole authority after the actual ownership change.
+
+Artifacts in the accepted directory: `full-messages.json`, `robot_description.urdf`,
+`truth.json`, `measurements.json`, `semantics-summary.json`, `motion.yaml`,
+`launch.log` and `initial_health.log`. `source-fingerprints.json` in the E1 root
+records inspected vendor/configuration hashes. The approved-patch helper exits
+**0**, verifying exactly the existing two-patch stack; output is retained in
+`approved-stack-check.log`. `cleanup-check.json` confirms no surviving managed
+E1 process or temporary world across all attempts. Shared/simulation parameter
+and approved-patch hashes match the D2-follow-up baseline, recorded in
+`baseline-preservation-check.json`; probe/analysis syntax and whitespace checks
+pass. No production source or parameter was changed in E1.
+
+**Retained probe failures/retries.** `native-semantics-100` passed its original
+D3-style early nominal condition but stopped at an intermediate zero command,
+before post-turn translation/reverse. Its 136 poses are partial evidence only;
+they are not included in the completed-run counts above. The next two full
+attempts stopped in the observer because callback metadata was first treated as
+an object and then assumed to contain `publisher_gid`; both assumptions were
+wrong. Their failures remain recorded. Early teardown during startup caused
+nonzero child exits in those attempts; both root launches exited 0 and no child
+survived. The final observer records only supported metadata. The first offline
+analysis asserted exact cloud-stamp equality and failed on the observed 1 ns
+truncation; final analysis explicitly reports that offset and checks the
+source-supported `{0, -1}` ns outcomes. A drafted expected wheel-edge list was
+also corrected from assumed `base_link` parents to observed model `chassis`
+edges before final validation. Final full run and offline analysis both exit
+**0**. Host NumPy was unavailable; analysis used the existing container NumPy,
+without installing packages. No additional runtime repeat was needed.
+
+### Proposed implementation and required review
+
+**Conversion is required.** Topic/frame remapping alone cannot meet the E
+contract. Proposed next component work, **not applied**:
+
+1. **Review a narrow native-output correction first.** Expose the selected
+   active filter's uncertainty with a documented covariance convention and
+   enough gyro-bias/rate information to avoid silently treating the raw held
+   gyro as a bias-corrected estimator angular state. Preserve estimator updates,
+   sensor acquisition, 100 Hz configuration and the two approved algorithm
+   patches. Determine exactly which angular uncertainty is supportable, with
+   assumptions/limitations explicit, before committing to a message contract.
+   Draft/report any vendor patch before applying it, per D1's existing gate.
+   Current native messages alone cannot satisfy meaningful pose/twist
+   uncertainty. Do not disguise missing fields with zero or large guessed
+   covariance; any deliberate partial-contract prototype needs user approval.
+2. **After approval, add minimal shared C++ output conversion.** Preserve full
+   3D pose and native estimate stamps; compose
+   `odom_T_base = odom_T_native * native_T_imu * imu_T_base`, with fixed robot
+   transforms derived from the expanded model. Prefer adopting the native
+   local gravity-aligned basis for `odom`, with a documented fixed alignment;
+   do not force initial pitch/roll to zero. Rotate world velocity into body
+   axes and apply `v_base_world = v_imu_world + R_world_imu *
+   (omega_imu cross r_imu_to_base)`, then rotate to `base_link`. Apply covariance
+   Jacobians including lever-arm/orientation/cross terms once source
+   uncertainty is available. No estimator redesign, extra smoothing,
+   interpolation, fresh duplicate stamps or synthetic higher output rate.
+3. **E2, after ownership/frame approval.** Isolate native TF with a per-node
+   remap; disable controller `enable_odom_tf` only in localization mode while
+   retaining its independent messages. Converter alone publishes
+   `odom -> base_link`; robot state publisher retains model TF. Standalone
+   C&C/view defaults remain unchanged. The proposed independent wheel pose
+   reference `wheel_odom` requires user approval per E2/F; no concurrent
+   `wheel_odom -> base_link` broadcast. Optional debug clouds remain disabled;
+   world-frame clouds need a truthful fixed relation to canonical `odom`, and
+   native body debug clouds use IMU coordinates under the literal frame
+   `body`, which also needs an explicit correct transform/frame treatment
+   before enabling them. No `map` frame/global correction/fallback is added.
+
+Implementation acceptance must then cover nonzero translated/rotated mounts,
+turning lever arms, genuine roll/pitch retention, velocity and covariance
+conventions, exact native-stamp/message/TF agreement, no stale republishing,
+one TF authority and standalone C&C regression. The 58/37/11 D3 regression
+results above are historical for this E1 checkpoint; production source was not
+changed here, so a build/full regression suite was not repeated. No Pi or GUI
+acceptance, long-run accuracy, canonical contract compliance or completed
+localization is claimed.
+
+**STOP — E1 inspection/measurement complete; review the required output
+correction and minimal C++ conversion before implementation. Do not apply a
+vendor patch or change TF/wheel-frame ownership from this report alone.**
+
+## 2026-12-04 — Component E body odometry, uncertainty and TF checkpoint
+
+**Authorization.** After E1 and its proposed converter/output correction were
+reported, the lead directed **“go head, then rigorously test”** and subsequently
+asked to continue after interruption. This authorizes the described E conversion,
+output patch, localization-only TF/wheel-frame changes and relevant tests. Patch
+0003 was presented with its path and uncertainty assumptions before application.
+The unrelated deletion-box draft remains unapplied. IMU stays **100 Hz**, with
+**0.01 s** estimator interval; no sensor, filter, map or drivetrain tuning was
+adopted. D2's approved deferral remains. **Stop at E review before F/G.**
+
+### Implemented interfaces and mathematical conventions
+
+- New C++ package `Rover/src/rover_localization/` contains only the required
+  production body-odometry node and its mathematical conversion. It does not
+  add an estimator or modify C&C. Tests follow existing root `Rover/tests/`
+  conventions; launch/config remain at workspace root.
+- New reviewed patch `0003-export-rover-imu-odometry.patch` adds an opt-in
+  `/localization/imu_odometry` publisher. Default upstream behavior remains off;
+  the shared launch enables it. This message copies the full native IMU pose
+  and acquisition stamp, rotates world linear velocity into IMU axes, subtracts
+  active estimated gyro bias from the held raw gyro, and exports active-input
+  filter covariance. Unsupported non-IMU-input mode or invalid noise/interval
+  fails startup when this publisher is enabled. Filter state updates and the
+  original `/aft_mapped_to_init` topic are unchanged.
+- `body_odometry_parameters(expanded_URDF)` derives `imu_T_base`, using the same
+  fixed chain as existing calibration. The converter composes full 3D pose,
+  transforms linear/angular velocity and includes the turning lever arm. No
+  duplicate mounting numbers, pitch/roll clamp, interpolation or output timer.
+- Public `/odom` is `nav_msgs/msg/Odometry`, `odom` / `base_link`: pose in `odom`,
+  linear m/s and angular rad/s in body axes, with exact input estimate stamp.
+  Its corresponding `odom -> base_link` TF is published from the same message.
+  A fixed identity `odom -> camera_init` adopts the native gravity-aligned local
+  reference; it does not force initial body orientation to identity.
+- Shared launch remaps native `/tf` to `/localization/native_tf`. The simulation
+  wrapper opts into a temporary controller YAML derived from the authoritative
+  drivetrain file, overriding only `enable_odom_tf=false` and
+  `odom_frame_id=wheel_odom`. Independent `/diff_drive_controller/odom` messages
+  remain feedback-based and available. No wheel TF is broadcast in localization
+  mode; standalone C&C keeps `odom` / `base_link` with its original TF. Model,
+  drivetrain YAML and sensor YAML defaults are unchanged. Temporary controller
+  files are cleaned up on simulator exit.
+- World debug clouds are optional in `camera_init` and have the fixed connection
+  to canonical `odom`. Native body debug clouds remain disabled: their literal
+  `body` frame is not the public canonical body frame. PCD saving stays off.
+
+Covariance conventions are explicit. IKFoM's right orientation perturbation is
+converted to fixed world angular-error axes using `R_world_imu`. Native pose
+covariance is the complete selected position/orientation projection of active
+24-state `P`, including cross terms. For IMU-body linear velocity,
+`d(R^T v) = [R^T v]x dtheta + R^T dv`; bias-corrected angular rate has
+`d(gyro-bg) = -dbg + gyro_noise`. The joint state contribution is `A = J P J^T`;
+`B` places configured gyro variance in the angular block. The exported joint
+IMU twist covariance is **`2(A+B)`**. For arbitrary correlation,
+`Cov(a+b) <= 2(Cov(a)+Cov(b))`, so no independence between the reused gyro sample
+and state error is assumed. This is a conservative **first-order bound under
+the existing noise/filter model**, not empirically calibrated confidence or a
+limit on actual rover orientation. The existing input prediction uses `Q*dt^2`,
+consistent with the configured gyro variance interpretation. These provisional
+filter/noise settings were not changed. Future physical use/fusion requires
+calibration and validation; no fusion is configured here.
+
+The converter transforms the resulting full 6-by-6 covariances, including all
+lever-arm/cross terms. For the fixed vector `r = t_imu_base`, the pose Jacobian's
+position/angular block is `-[R_world_imu*r]x`. Its twist Jacobian is
+`[[R_base_imu, -R_base_imu*[r]x], [0, R_base_imu]]`. It rejects missing/nonfinite,
+asymmetric or materially indefinite covariance; covariance is not fabricated
+from the original native all-zero arrays. Matrix symmetry/PSD checks allow only
+small relative numerical tolerance, unrelated to state/pitch magnitude.
+
+The enriched publisher withholds a scan's output if its held gyro is more than
+two configured periods old (20 ms at 100 Hz), or is from a later time beyond
+numerical tolerance. The converter additionally rejects stale (>0.5 s), future
+(>0.05 s), duplicate/regressing or malformed inputs. A clock-jump callback
+latches unavailability on backward time, including when input is absent during
+the reset and resumes only after the clock passes its prior value. Full restart
+is required to establish a new epoch. No stale pose is republished with a new
+stamp. This is output validity, not a mission supervisor or runtime driving
+policy.
+
+Startup now requires fresh canonical odometry with valid pose/twist/covariance,
+matching sensor and body mounting TF, and canonical pose/TF agreement at the
+estimate time. The eight-message/0.5 s one-shot criterion and 60 s monotonic
+startup deadline remain configurable. Genuine pitch is accepted: tests retain
+25° C++/ROS input pitch and 35° startup-check pitch.
+
+### Build and automated tests
+
+Commands use the existing ARM64 Jazzy container, normal `Rover/src`, C++17,
+bounds assertions and one compiler job. The first complete build finished all
+**three packages in 54.3 s**. After fixing a teardown defect, the complete build
+passed again in **29.8 s**. Final clock-jump hardening rebuilt only
+`rover_localization` in **10.3 s**. Logs: `e2/build.log`, `build-final.log`,
+`build-clock-guard.log` under ignored `Rover/artifacts/localization/`.
+
+| Tests | Final result and scope |
+|---|---|
+| New C++ body conversion | **7 passed**: identity/full pitch, 30 translated/rotated rigid-body cases, stationary-body turning lever arm, numerical pose/twist Jacobians with cross covariance, malformed state/covariance rejection, 100 random PSD/mount cases, overflow rejection. |
+| New native-output projection | **3 passed**: exact pose/frames/stamp and bias correction, numerical active-state covariance derivatives, 50 correlated state/gyro models proving the conservative covariance result. Tests cover the published projection, not third-party filter internals. |
+| New executable ROS contract | **6 passed**: identity and translated/rotated mount, exact odometry/TF stamps/values, full covariance projection, missing/invalid configuration, 13 malformed/freshness cases per mount, no duplicate/missing-input republishing, recovery after rejected data, backward-clock latch. The final reset case occurs entirely between input messages. |
+| Reviewed patch helper | **9 passed**: clean and exact 1/2/3-patch-prefix upgrade, idempotence/log preservation, unrelated/staged/new-header/partial edits and wrong revision refused without modifying them. All resets occur only inside its disposable clone. |
+| Existing C&C workspace tests | The normal full scoped `colcon test` passes its existing **37 colcon-reported checks**, before localization tests. No C&C source changed. |
+| Sensor/calibration/startup pytest | **60 passed, 11 opt-in cases skipped**, 0.57 s. New model-derived body transform and canonical uncertainty/pitch checks included. Opt-in lifecycle cases run separately below. |
+| Existing opt-in launcher lifecycle suite | **11 passed**, **76.09 s**, serially with the established headless GUI stub. Covers repeated/steady view, C&C, bridge exit, sensor-disabled and early/terminal shutdown. This is process/lifecycle validation, not GUI acceptance. Log: `e2/lifecycle.log`. |
+
+The complete localization suite (25 test cases plus CTest accounting) passed in
+**85 s** after replacing repeated large-checkout fixtures with one disposable
+clone. At that point `colcon test-result --verbose` reported **66**, zero
+errors/failures/skips across the workspace. After the final node-only clock
+callback change, reran the **6 executable cases**, passing in **8.81 s**. The
+final result command reports **63**, zero errors/failures/skips: filtered CTest
+execution includes one localization wrapper instead of four, while retaining
+all individual gtest/pytest result files. These wrapper counts are not extra
+unique test cases. No failed result is omitted to claim success.
+
+Relevant commands from `Rover/`, after sourcing ROS/overlay:
+
+```bash
+CMAKE_BUILD_PARALLEL_LEVEL=1 MAKEFLAGS=-j1 colcon build --base-paths src \
+  --executor sequential --symlink-install \
+  --cmake-args -DCMAKE_CXX_STANDARD=17 -DCMAKE_CXX_FLAGS=-D_GLIBCXX_ASSERTIONS
+colcon test --base-paths src --executor sequential --return-code-on-test-failure
+colcon test-result --verbose
+# Node-only clock hardening retest after the full suite passed:
+colcon test --base-paths src --packages-select rover_localization \
+  --ctest-args -R test_body_odometry_ros
+```
+
+Logs include `colcon-test.log`, `localization-final-test-v3.log`,
+`clock-guard-test.log`, `colcon-test-result-final.log`, and `sensor-pytest.log`.
+The source tests are in `Rover/tests/localization/` plus the calibration test in
+`Rover/tests/sensors/`. Helper test subprocesses have 30 s deadlines and the
+whole helper suite a 150 s deadline for the large vendor checkout.
+
+### Real simulation, conversion and authority checks
+
+`e2/probe_e2.py` reuses the existing ignored D3 headless GUI stub/landmark fixture,
+normal startup and scripted C&C path. No sensor/truth modification or estimator
+instrumentation. `e2/analyze_e2.py` independently walks captured URDF geometry
+and checks every captured canonical estimate against enriched input and TF,
+including full covariance projection. These are output/availability checks,
+not a new localization accuracy comparison or live input-completeness proof.
+All accepted launches/children below exit 0 and leave no managed process or
+temporary world/controller configuration. Missing-input checks deliberately
+exit 1 and are accounted separately from successful teardown.
+
+| Accepted run | Measured result |
+|---|---|
+| `nominal-stock-v2`, domain 227 | **214/214** enriched/canonical poses, **11.00036 Hz**, **1.335772 m** actual XY travel, **0.951845 rad** yaw range. All canonical/TF poses/stamps equal; covariance positive and projection residuals zero apart from floating-point orientation/rotation arithmetic. |
+| `nominal-mounted-debug`, domain 228 | IMU translated `(0.12, -0.04, 0.06)` m and rotated `(0.15, -0.2, 0.5)` rad via private config. **276 native, 275 enriched/canonical** poses, **10.96 Hz**, **1.316870 m** actual travel, **0.935515 rad** yaw range, **276** world debug clouds in `camera_init`. Maximum body position projection error **8.42e-16 m**, velocity **5.56e-17 m/s**, covariance **6.94e-18**; exact canonical/TF message values/stamps. |
+| `standalone-regression`, domain 229 | Existing C&C launch, **1.371868 m** travel, **0.982161 rad** yaw range. Controller retains `enable_odom_tf=true`, `odom` / `base_link`; controller TF observed, no localization or canonical `/odom` publisher. |
+| `post-reset-restart`, domain 217 | Full fresh bringup in the reset test's same domain, with final clock callback. **223/223** native/enriched/canonical poses, **10.99990 Hz**, **1.373730 m** travel, **0.986200 rad** yaw range. Healthy reacquisition/gated motion, exact canonical/TF agreement and clean teardown. |
+
+Across the accepted localization runs, minimum observed covariance eigenvalues
+are positive (approximately **1.30e-6**). The canonical topic has one publisher,
+`rover_body_odometry`. Native TF has only Point-LIO on its private topic. `/tf`
+has endpoints for robot state publisher, converter and controller; **an inactive
+controller TF publisher handle still exists with `enable_odom_tf=false`**.
+Observed global dynamic edges are four `chassis -> wheel` edges and exactly one
+`odom -> base_link` edge per canonical estimate, with equal pose/stamp. There
+is no global native `camera_init -> aft_mapped`, wheel-odom/body TF, conflicting
+sensor parent or `map` frame. Static geometry and `odom -> camera_init` match the
+captured model. This combines actual edges, parameter queries and endpoints;
+Jazzy's Python callback does not provide a per-edge publisher GID audit.
+
+The mounted run intentionally withheld **one** enriched estimate at native stamp
+**7.363999999 s** when held gyro freshness failed, then logged recovery. The
+observer also has an IMU gap there (nearest earlier observed sample 44 ms old;
+next observed sample 76 ms later). That does not prove native callback coverage,
+but confirms this is not an uninterrupted-input performance result. No output
+was fabricated for the missing sample, and every emitted canonical estimate
+matched a valid enriched input/TF. No change to 100 Hz was adopted.
+
+### Failure containment and reset limitation
+
+`e2/run_failures.py` ran serially with zero requested motion, domains **210–217**.
+All **8** runner/launch checks pass; exact per-case evidence is in
+`failure-summary.json` and `failure-*/`:
+
+- Missing IMU or missing LiDAR: input check fails within the configured 4 s wall
+  deadline, no estimator/converter or C&C source starts. Real raw sensor/clock
+  and independent wheel messages continue; expected input-check exit 1 retained.
+- IMU/LiDAR bridge exit: the failed sensor stops, healthy sensor/clock and wheel
+  odometry continue; canonical output stops and on-demand health returns 1.
+- Estimator exit: raw sensors, clock and wheel odometry continue; canonical
+  output stops, health returns 1 and the launch reports unavailable.
+- Converter exit: native Point-LIO also continues alongside raw sensors/clock
+  and wheel odometry; canonical output stops and health returns 1.
+- Pause/resume: repeated `/clock` publications carry a frozen stamp, sensor and
+  estimate acquisitions stop, health returns 1 within 3 wall seconds; same-epoch
+  resume restores valid canonical output and health 0 within an 8 s deadline.
+- Time-only reset: clock rewinds; canonical output stays unavailable and health
+  returns 1. In the observation, IMU **and wheel odometry** did not resume, while
+  cloud/clock streams continued. This verifies expected unavailability only;
+  **D3's continuity failure remains unresolved**, not relabeled as a pass. Full
+  bringup restart in the same domain passes as measured above.
+
+No runtime command-stop, automatic restart, fallback or fusion policy was added.
+Failure probes use zero commands; continued healthy wheel feedback must not be
+interpreted as safe autonomous navigation after localization loss.
+
+### Retained failures, final limits and review
+
+The first new executable test used an isolated ROS context with the default
+executor and failed before exchanging messages; an explicitly matching executor
+fixed the fixture. Numerical tests and existing C&C tests had already passed.
+The initial full live run `nominal-stock` passed measurement checks but failed
+teardown: the added publisher had global lifetime and outlived its ROS node,
+causing a Point-LIO abort. Patch 0003 now keeps it local to `main` and passes it
+to the output function. All subsequent accepted normal/fault runs have clean
+exits; the original failed run/log is retained and excluded from accepted counts.
+The first authority assertion incorrectly equated an advertised controller TF
+handle with actual broadcasts; final checks retain that endpoint and require
+no controller edge, false parameter and exact converter edge/message equality.
+
+An initial helper suite exceeded its 90 s deadline while making repeated large
+clones. A diagnostic reached four passes and was interrupted; the fixture now
+reuses one disposable clone with per-command deadlines, all nine cases pass,
+and the whole-suite deadline is 150 s. One intermediate retry was interrupted
+when the project container was stopped normally; its truncated log is retained.
+On the lead's continuation, restarted the same container and completed tests.
+The clock-jump callback was then added to cover resets entirely between input
+messages; targeted final executable tests pass. Shell/syntax/whitespace and
+baseline/source fingerprint checks accompany the final record.
+
+Final `e2/approved-stack-check.log` verifies all three patches on the pinned
+checkout. `baseline-preservation-check.json` confirms shared/simulation YAML and
+patches 0001/0002 match the prior baseline; tracked sensor/model/world/drivetrain
+files are unchanged. `source-fingerprints.json` records final production/test
+sources. Shell/Python syntax and whitespace checks pass.
+`cleanup-check.json` confirms no remaining managed E2 process, temporary world
+or temporary controller file. `checkpoint-summary.json` consolidates accepted
+motion, failure and regression results, retaining the original failed run in
+the cleanup/history record. The existing container remains available; it was
+not rebuilt or deleted.
+
+GUI rendering/interaction, physical drivers/calibration, on-Pi compute, sustained
+accuracy, independent-wheel acceptance and mission thresholds remain separate
+F/G work. The new covariance does not repair the previously recorded D2 drift or
+certify statistical calibration. No additional localization tuning, deletion-box
+patch, commit, push or PR was made. **STOP at the Component E review before F/G.**

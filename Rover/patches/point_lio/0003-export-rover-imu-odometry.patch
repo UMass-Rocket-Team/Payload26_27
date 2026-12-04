@@ -1,0 +1,151 @@
+--- a/src/laserMapping.cpp
++++ b/src/laserMapping.cpp
+@@ -25,6 +25,7 @@
+ 
+ #include "parameters.h"
+ #include "Estimator.h"
++#include "rover_odometry_output.hpp"
+ 
+ 
+ #define MAXN                (720000)
+@@ -636,7 +637,8 @@
+ }
+ 
+ void publish_odometry(const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr &pubOdomAftMapped,
+-                      std::shared_ptr<tf2_ros::TransformBroadcaster> &tf_br) {
++                      std::shared_ptr<tf2_ros::TransformBroadcaster> &tf_br,
++                      const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr &rover_imu_odometry) {
+ 
+     odomAftMapped.header.frame_id = odom_header_frame_id;
+     odomAftMapped.child_frame_id = odom_child_frame_id;
+@@ -690,6 +692,24 @@
+     transform.header.stamp = odomAftMapped.header.stamp;
+ 
+     tf_br->sendTransform(transform);
++
++    // Separate, opt-in output with IMU-body twist and active-input covariance.
++    // Preserve the legacy native topic and all estimator updates unchanged.
++    if (rover_imu_odometry) {
++        const double gyro_age = get_time_sec(odomAftMapped.header.stamp)
++                              - get_time_sec(imu_last.header.stamp);
++        const bool fresh = gyro_age >= -1e-8 && gyro_age <= 2.0 * imu_time_inte + 1e-8;
++        static bool previously_fresh = true;
++        if (fresh != previously_fresh) {
++            RCLCPP_WARN(logger, "Rover output held-gyro freshness: %s", fresh ? "restored" : "unavailable");
++            previously_fresh = fresh;
++        }
++        if (fresh) {
++            rover_imu_odometry->publish(rover_output::project(
++                odomAftMapped, kf_input.x_.rot.normalized().toRotationMatrix(),
++                kf_input.x_.vel, kf_input.x_.bg, kf_input.get_P(), gyr_cov_input));
++        }
++    }
+ }
+ 
+ void publish_path(const rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr &pubPath) {
+@@ -803,12 +823,25 @@
+ 
+     // Choose topic name depending on odom_only value
+     rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pubOdomAftMapped;
++    rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr rover_imu_odometry;
+     if (odom_only){
+         pubOdomAftMapped = nh->create_publisher<nav_msgs::msg::Odometry>
+                 ("/odom_corrected", 100000);
+     } else {
+         pubOdomAftMapped = nh->create_publisher<nav_msgs::msg::Odometry>
+                 ("/aft_mapped_to_init", 100000);
++    }
++
++    const bool rover_output_enabled = nh->declare_parameter<bool>("publish.rover_odometry_en", false);
++    if (rover_output_enabled) {
++        if (!use_imu_as_input || !imu_en || !std::isfinite(gyr_cov_input) || gyr_cov_input < 0
++            || !std::isfinite(imu_time_inte) || imu_time_inte <= 0) {
++            RCLCPP_ERROR(logger, "Rover odometry requires IMU-input mode and valid gyro noise/interval.");
++            rclcpp::shutdown();
++            return 1;
++        }
++        rover_imu_odometry = nh->create_publisher<nav_msgs::msg::Odometry>(
++            "/localization/imu_odometry", rclcpp::QoS(100));
+     }
+ 
+     //auto plane_pub = nh->create_publisher<visualization_msgs::msg::Marker>
+@@ -1070,7 +1103,7 @@
+                     if (publish_odometry_without_downsample) {
+                         /******* Publish odometry *******/
+ 
+-                        publish_odometry(pubOdomAftMapped, tf_broadcaster);
++                        publish_odometry(pubOdomAftMapped, tf_broadcaster, rover_imu_odometry);
+                         if (runtime_pos_log) {
+                             state_out = kf_output.x_;
+                             euler_cur = SO3ToEuler(state_out.rot);
+@@ -1223,7 +1256,7 @@
+                     if (publish_odometry_without_downsample) {
+                         /******* Publish odometry *******/
+ 
+-                        publish_odometry(pubOdomAftMapped, tf_broadcaster);
++                        publish_odometry(pubOdomAftMapped, tf_broadcaster, rover_imu_odometry);
+                         if (runtime_pos_log) {
+                             state_in = kf_input.x_;
+                             euler_cur = SO3ToEuler(state_in.rot);
+@@ -1249,7 +1282,7 @@
+ 
+             /******* Publish odometry downsample *******/
+             if (!publish_odometry_without_downsample) {
+-                publish_odometry(pubOdomAftMapped, tf_broadcaster);
++                publish_odometry(pubOdomAftMapped, tf_broadcaster, rover_imu_odometry);
+             }
+ 
+             /*** add the feature points to map kdtree ***/
+--- /dev/null
++++ b/include/rover_odometry_output.hpp
+@@ -0,0 +1,50 @@
++// Rover output projection only: no filter state, covariance or tuning mutations.
++#pragma once
++#include <Eigen/Core>
++#include <nav_msgs/msg/odometry.hpp>
++
++namespace rover_output {
++inline Eigen::Matrix3d skew(const Eigen::Vector3d &v) {
++    Eigen::Matrix3d out;
++    out << 0, -v.z(), v.y(), v.z(), 0, -v.x(), -v.y(), v.x(), 0;
++    return out;
++}
++inline nav_msgs::msg::Odometry project(
++    const nav_msgs::msg::Odometry &native, const Eigen::Matrix3d &R,
++    const Eigen::Vector3d &velocity_world, const Eigen::Vector3d &gyro_bias,
++    const Eigen::Matrix<double, 24, 24> &covariance, double gyro_variance) {
++    auto out = native;
++    const Eigen::Vector3d velocity = R.transpose() * velocity_world;
++    out.twist.twist.linear.x = velocity.x();
++    out.twist.twist.linear.y = velocity.y();
++    out.twist.twist.linear.z = velocity.z();
++    out.twist.twist.angular.x -= gyro_bias.x();
++    out.twist.twist.angular.y -= gyro_bias.y();
++    out.twist.twist.angular.z -= gyro_bias.z();
++    // IKFoM uses right SO(3) errors. ROS pose covariance uses fixed world axes.
++    Eigen::Matrix<double, 6, 24> pose = Eigen::Matrix<double, 6, 24>::Zero();
++    pose.block<3, 3>(0, 0).setIdentity();
++    pose.block<3, 3>(3, 3) = R;
++    // d(R^T v) = [R^T v]x dtheta + R^T dv; d(gyro-bg) = -dbg + noise.
++    Eigen::Matrix<double, 6, 24> twist = Eigen::Matrix<double, 6, 24>::Zero();
++    twist.block<3, 3>(0, 3) = skew(velocity);
++    twist.block<3, 3>(0, 12) = R.transpose();
++    twist.block<3, 3>(3, 15) = -Eigen::Matrix3d::Identity();
++    const Eigen::Matrix<double, 24, 24> P = 0.5 * (covariance + covariance.transpose());
++    const Eigen::Matrix<double, 6, 6> pose_cov = pose * P * pose.transpose();
++    Eigen::Matrix<double, 6, 6> noise = Eigen::Matrix<double, 6, 6>::Zero();
++    noise.block<3, 3>(3, 3) = gyro_variance * Eigen::Matrix3d::Identity();
++    // The gyro sample also drove prediction: do not assume independence from P.
++    // Cov(a+b) <= 2(Cov(a)+Cov(b)) for ANY cross-correlation. This is an
++    // intentionally conservative first-order bound, conditional on the configured
++    // filter/noise model, not an empirically calibrated accuracy guarantee.
++    const Eigen::Matrix<double, 6, 6> twist_cov = 2.0 * (twist * P * twist.transpose() + noise);
++    for (int i = 0; i < 6; ++i) {
++        for (int j = 0; j < 6; ++j) {
++            out.pose.covariance[6*i+j] = pose_cov(i,j);
++            out.twist.covariance[6*i+j] = twist_cov(i,j);
++        }
++    }
++    return out;
++}
++}  // namespace rover_output

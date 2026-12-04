@@ -51,3 +51,11 @@ def test_sensor_link_requires_a_fixed_chain():
     description = expand_model(imu_enabled="false")
     with pytest.raises(ValueError, match="fixed joint chain from base_link to imu_link"):
         calibration.point_lio_extrinsic_parameters(description)
+
+
+def test_body_transform_uses_same_full_rotated_translated_model():
+    description = expand_model(imu_mount_x_m=.1, imu_mount_y_m=-.2,
+                               imu_mount_z_m=.3, imu_mount_yaw_rad=pi/2)
+    params = calibration.body_odometry_parameters(description)
+    assert params["imu_to_base_translation"] == pytest.approx([.2, .1, -.3])
+    assert params["imu_to_base_rotation"] == pytest.approx([0, 1, 0, -1, 0, 0, 0, 0, 1])

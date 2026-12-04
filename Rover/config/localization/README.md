@@ -1,7 +1,125 @@
-# Point-LIO dependency and configuration (D1)
+# Point-LIO dependency, configuration and startup
 
-This is a validation baseline, not integrated localization bringup. D3 owns
-startup/readiness; E owns canonical `/odom` and TF. Standalone C&C is unchanged.
+The D1 estimator baseline now has gated startup and canonical body `/odom`
+through Component E's C++ converter. Localization owns `odom -> base_link`.
+Standalone viewing and C&C retain their existing entry points and defaults.
+
+## Start localization in simulation
+
+Inside the built Dev Container, from the repository root:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source Rover/install/local_setup.bash
+ros2 launch Rover/launch/localization_sim_launch.py
+```
+
+This starts the existing simulator with both sensors, activates the existing
+controllers, waits for sensor/TF readiness, starts Point-LIO and waits for
+initialized canonical output and matching TF before starting keyboard C&C. For the existing
+scripted source, add `input_mode:=scripted script_path:=/absolute/path/motion.yaml`.
+Run one localization launch at a time. Press Ctrl+C to stop its children, then
+rerun the same command for a fresh simulation and estimator epoch.
+
+The lead selected **100 Hz** for continued integration. `imu.yaml` remains
+100 Hz, `mapping.imu_time_inte` is derived as 0.01 s, and the 1,000 Hz experiments
+remain test-only. No claim of measured Pi overload or 15-minute accuracy follows
+from this selection. The simulation's missed acceleration pulses and remaining
+orientation/position errors are recorded limitations, with further D2 tuning
+deferred by the lead. The default flat world is unchanged and has limited
+translation observability; startup readiness does not certify motion accuracy.
+
+`launch/localization/point_lio.launch.py` is the shared estimator launch. It
+starts no simulator or drivers; external raw sensor and robot TF sources must
+already be running. For those existing simulated sources, invoke it with
+`use_sim_time:=true`. Its default `false` supports a wall-clock acquisition
+domain, but physical driver/configuration/calibration acceptance remains future
+work. The launch expands the same authoritative sensor configs and model as
+simulation, derives fixed extrinsics and IMU-to-base geometry, and checks both
+against live sensor/body TF.
+Rate and scan-line parameters follow those sensor configs. Shared/simulation
+parameter files, input topics and optional debug clouds are configurable.
+The existing 200 m production cube and provisional filter covariances are retained.
+
+Readiness is a **one-shot startup gate**: eight consecutive valid increasing
+messages per required stream, latest acquisition and wall-receipt age within
+`max_sensor_age` (default 0.5 s), matching sensor/body TF, and finite normalized
+canonical poses/twist with valid covariance and matching `odom -> base_link` TF
+after Point-LIO's own IMU/map initialization. The deadline is monotonic
+wall time (`startup_timeout`, default 60 s), including while Gazebo is paused.
+Pose validity imposes no pitch/roll limit. These configurable startup criteria
+are not mission accuracy thresholds or proof of complete estimator ingestion.
+
+An on-demand check returns 0 when the observation passes and 1 when unavailable:
+
+```bash
+python3 Rover/scripts/checks/check_localization.py --timeout 5
+```
+
+Add `--phase sensors` to check raw sensors/TF without requiring an estimator.
+The simulation wrapper opts into `shutdown_on_sensor_exit:=false`: losing one
+sensor bridge leaves Gazebo, `/clock` and the healthy bridge running, and logs
+localization as unavailable. The standalone view launch retains its original
+whole-launch shutdown policy. Startup failures leave the command source gated;
+ROS launch's own exit code is not a health signal, so inspect the check's exit
+and PASS/FAIL messages. After startup there is no continuous supervisor,
+automatic command-stop policy, recovery or estimator switching. Clock reset
+requires restarting the full bringup: a time-only reset paused IMU publication
+in the observation window while native Point-LIO rejected new earlier-stamped
+clouds. Use Ctrl+C and rerun this bringup for fresh sensor and estimator epochs.
+Pausing and resuming the same clock epoch is supported.
+
+## Body odometry and TF contract
+
+`rover_localization/body_odometry` is a small C++ output converter. The shared
+launch enables Point-LIO's reviewed output patch 0003 and passes the model-derived
+`imu_T_base` transform to the converter. The standard output is:
+
+| Interface | Meaning |
+|---|---|
+| `/odom`, `nav_msgs/msg/Odometry` | Full 3D body pose in `odom`, linear/angular velocity in `base_link`; native estimate stamp preserved exactly. |
+| `odom -> base_link` | Converter alone broadcasts this transform, once per accepted estimate; identical pose and stamp to `/odom`. |
+| `odom -> camera_init` | Fixed identity relation: `odom` adopts Point-LIO's local gravity-aligned reference, without forcing initial body pitch/roll to zero. |
+| `/localization/imu_odometry` | Private converter input: IMU pose, IMU-axis velocity and bias-corrected held gyro, with active-filter/model uncertainty. |
+| `/aft_mapped_to_init` | Original native diagnostic output, retaining its mixed velocity axes and unpopulated covariance. Use canonical `/odom` downstream. |
+| `/localization/native_tf` | Native `camera_init -> aft_mapped` diagnostic TF, isolated from `/tf` by launch remapping. |
+| `/diff_drive_controller/odom` | Independent feedback-based wheel odometry, `wheel_odom` / `base_link` in localization mode, with **no wheel TF**. Standalone C&C retains `odom` / `base_link` and its original TF. |
+
+The converter composes the full mounting transform, rotates velocity and applies
+the turning lever arm. Pose and twist covariance include rotation, translation
+and their cross terms. No pitch clamp, smoothing, interpolation or pose timer is
+used. Invalid poses, frames, covariance, duplicate/regressing stamps, estimates
+older than 0.5 s, and estimates more than 0.05 s ahead of the clock are rejected.
+A backward clock jump latches output unavailable until the converter restarts,
+even if the jump occurs while its input is stopped. Use a **full bringup restart**
+after simulation reset because the sensor/Point-LIO epochs also need restarting.
+
+Patch 0003 leaves estimator state updates and the legacy native topic unchanged.
+It exports active input-filter pose covariance in fixed world angular-error axes,
+rotates velocity into IMU axes, and subtracts estimated gyro bias from the held
+raw gyro. Twist covariance uses a conservative first-order `2(A+B)` bound from
+state uncertainty and configured gyro variance, allowing unknown correlation
+between the gyro sample and state error. This follows the existing input filter's
+`Q * dt^2` noise model. The covariance is **model-based and provisional**, not an
+empirically calibrated accuracy guarantee or a limit on actual pitch. An angular
+sample older than two configured IMU periods is withheld from enriched output;
+no fresh canonical estimate is invented for that scan. Recorded live testing
+observed one such withheld estimate in the rotated-mount run.
+
+The simulation wrapper derives a temporary controller configuration from the
+single authoritative drivetrain YAML, changing only `enable_odom_tf=false` and
+`odom_frame_id=wheel_odom`. It cleans up that file on simulator exit. No drivetrain
+configuration/model default is changed. The controller may still advertise a
+`/tf` publisher handle while emitting no transforms; authority checks inspect
+actual edges as well as parameters and endpoints.
+
+`debug_clouds:=true` enables world clouds in `camera_init`, connected by the fixed
+transform above. Native body debug clouds remain disabled because their literal
+`body` frame is not the rover's canonical body frame. PCD saving stays disabled.
+No `map` frame, global correction, source fusion, automatic fallback or continuous
+mission policy is added. GUI, physical calibration, mission validation and Pi
+performance remain separate gates. See the latest E checkpoint in
+`docs/rover_docs/localization_validation.md` for measured results and limitations.
 
 ## Reproduce the dependency
 
@@ -33,16 +151,21 @@ colcon from discovering forensic overlays under `artifacts/`.
 
 `rover.repos` pins dfloreaa Point-LIO at
 `a8e2d0d5090af97ead8dd4fac3d37cf3dbb33ff7`. The patch helper checks the actual Git
-root and exact revision, checks both patches before applying, and verifies the
-result against a temporary index. Repeating it is safe. It refuses staged,
-partial, or unrelated tracked vendor source edits; it never resets a checkout.
+root and exact revision, checks all three patches before applying, and verifies
+the result against a temporary index. Repeating it is safe. Exact reviewed
+prefixes (including the prior two-patch checkpoint) can upgrade to the full
+stack. Partial hunks, staged changes and unrelated source edits are refused;
+the helper never resets a checkout.
 Only the three tracked outputs that upstream rewrites (`Log/pos_log.txt`,
 `Log/mat_out.txt`, `Log/imu_pbp.txt`) are excluded from working-tree comparisons
 and preserved untouched.
 Inspect and preserve those edits before using a separate clean checkout.
 
 Patch 0001 fixes sensor QoS, nonfinite XYZ ingestion and vector sizing. Patch
-0002 rejects LiDAR timestamps that regress within the same second. Imported
+0002 rejects LiDAR timestamps that regress within the same second. Patch 0003
+adds opt-in `/localization/imu_odometry` output, disabled by default upstream and
+enabled by the shared rover launch. The converter has its own `rover_localization`
+package because it is a production C++ node; the C&C package stays unchanged. Imported
 sources and generated outputs remain ignored. The upstream root license and
 package metadata disagree (GPLv2 text versus BSD metadata); resolve this before
 distribution. See the B1 record in `docs/rover_docs/localization_validation.md`.
@@ -53,7 +176,7 @@ Apply `point_lio.yaml`, then `point_lio_sim.yaml`, then the dictionary returned
 by `point_lio_extrinsic_parameters(expanded_robot_description)` in
 `Rover/launch/localization/calibration.py`. The model must include both sensors.
 No extrinsic translation or rotation is duplicated in these YAML files.
-The future D3 launch must perform this composition before starting Point-LIO;
+The shared launch performs this composition before starting Point-LIO;
 running either YAML by itself silently uses upstream identity extrinsics.
 
 The shared file selects the dedicated `/imu/data` and raw `/lidar/points`, the
@@ -80,10 +203,38 @@ plane threshold 0.1 retain the C diagnostic baseline. They are not D2 tuning
 decisions or proven resource bounds. Unitree preprocessing does not use the
 `point_filter_num` setting. Native high-rate odometry, optional clouds, path,
 PCD saving and runtime pose logging are disabled. Upstream still opens debug
-files under its source `Log/` directory and writes some data independently of
-the logging flag; assess this in D2 before sustained operation.
+files under its source `Log/` directory. D2 source inspection confirmed pose
+writes are guarded by the logging flag; all three files stayed empty through
+903 simulated seconds with logging disabled, and no PCD files were created.
+See the D2 validation record before adopting tuning: the long-course run found
+substantial native pitch/height drift despite fresh output.
+
+December 3's D2 follow-up reproduced identical drift at two controlled replay
+speeds and found a missing translational acceleration response in native
+Gazebo IMU messages during a measured start from rest. Native and bridged
+values matched exactly. Later gradual-ramp tests identified sampling aliasing:
+acceleration pulses between the 100 Hz publications are missed. A temporary
+1,000 Hz diagnostic captured them correctly. A test-only receipt-paced replay
+now accepted all 30,512 recorded native IMUs and 335 original ROS clouds, with
+332 valid poses and complete cloud coverage after initialization. It still
+showed a transient −0.445805° pitch excursion, ending at +0.000126°, while
+native/simulator orientation stayed level. This short controlled replay does
+not establish live delivery, correct use of each IMU during propagation or
+15-minute accuracy. D2 remains PARTIAL. See the latest validation and
+`docs/rover_docs/localization_acceleration_handoff.md` before adopting tuning or
+a permanent rate change. Correct stationary gravity and gyro readings alone
+do not validate dynamic acceleration input.
+
+The requested two-minute paired replay used the same recorded trajectory and
+1,320 original clouds, with complete receipts for 120,001 full-rate IMUs and
+12,001 phase-zero 100 Hz samples. Peak initially aligned pitch error improved
+from 0.555° to 0.474°, while 3D position RMSE worsened from 0.0561 to 0.0641 m.
+The errors repeat with motion over this short course; higher sampling alone
+has not established an overall accuracy improvement. No smoothing or noise
+tuning was added. See the latest validation section and the ignored
+`d2-acceleration/accumulation-120-comparison/` plots before choosing a remedy.
 
 Hardware drivers, timing, noise, limits and mounting still require their own
 configuration and validation. There is intentionally no ready-to-use physical
-hardware profile. Native output is `/aft_mapped_to_init` with upstream frames;
-do not rename it to `/odom` or connect native TF to the rover tree before E.
+hardware profile. Use the shared launch and canonical `/odom`; the original
+`/aft_mapped_to_init` remains diagnostic output with the legacy semantics above.

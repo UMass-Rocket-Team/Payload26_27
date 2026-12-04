@@ -16,6 +16,7 @@ actual_root=$(git -C "$checkout" rev-parse --show-toplevel)
 patches=(
     "$rover_root/patches/point_lio/0001-fix-rover-sensor-ingestion.patch"
     "$rover_root/patches/point_lio/0002-reject-regressing-lidar-timestamps.patch"
+    "$rover_root/patches/point_lio/0003-export-rover-imu-odometry.patch"
 )
 # Upstream writes these tracked diagnostic files during normal execution.
 # Preserve them and exclude only these outputs from source comparisons.
@@ -32,16 +33,31 @@ git -C "$checkout" diff --cached --quiet || {
     echo 'Refusing staged vendor changes.' >&2
     exit 1
 }
-if GIT_INDEX_FILE="$patch_index" git -C "$checkout" diff --quiet -- "${source_paths[@]}"; then
-    echo "Point-LIO $expected: both reviewed patches already applied."
-    exit 0
-fi
-git -C "$checkout" diff --quiet -- "${source_paths[@]}" || {
+# Accept only an exact prefix of the reviewed stack, including upgrades from
+# the previous two-patch checkpoint. Never reset or overwrite unrelated edits.
+matched=-1
+for ((count=0; count<=${#patches[@]}; count++)); do
+    GIT_INDEX_FILE="$patch_index" git -C "$checkout" read-tree HEAD
+    if (( count > 0 )); then
+        GIT_INDEX_FILE="$patch_index" git -C "$checkout" apply --cached "${patches[@]:0:count}"
+    fi
+    if GIT_INDEX_FILE="$patch_index" git -C "$checkout" diff --quiet -- "${source_paths[@]}"; then
+        matched=$count
+        break
+    fi
+done
+(( matched >= 0 )) || {
     echo 'Refusing partial patches or other vendor edits; inspect the checkout.' >&2
     exit 1
 }
-git -C "$checkout" apply --check --whitespace=error "${patches[@]}"
-git -C "$checkout" apply --whitespace=error "${patches[@]}"
+if (( matched == ${#patches[@]} )); then
+    echo "Point-LIO $expected: all ${#patches[@]} reviewed patches already applied."
+    exit 0
+fi
+git -C "$checkout" apply --check --whitespace=error "${patches[@]:matched}"
+git -C "$checkout" apply --whitespace=error "${patches[@]:matched}"
+GIT_INDEX_FILE="$patch_index" git -C "$checkout" read-tree HEAD
+GIT_INDEX_FILE="$patch_index" git -C "$checkout" apply --cached "${patches[@]}"
 GIT_INDEX_FILE="$patch_index" git -C "$checkout" diff --exit-code -- "${source_paths[@]}"
 git -C "$checkout" diff --check -- "${source_paths[@]}"
-echo "Point-LIO $expected: applied and verified both reviewed patches."
+echo "Point-LIO $expected: applied and verified ${#patches[@]} reviewed patches."

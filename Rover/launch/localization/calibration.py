@@ -50,3 +50,12 @@ def point_lio_extrinsic_parameters(robot_description):
         "mapping.extrinsic_T": imu_to_lidar[:3, 3].tolist(),
         "mapping.extrinsic_R": imu_to_lidar[:3, :3].ravel(order="C").tolist(),
     }
+
+
+def body_odometry_parameters(robot_description):
+    """Fixed I_T_B, from the same expanded URDF as estimator calibration."""
+    robot = ET.fromstring(robot_description)
+    joints = {joint.find("child").attrib["link"]: joint for joint in robot.findall("joint")}
+    imu_to_base = np.linalg.inv(_base_to_sensor(joints, "imu_link"))
+    return {"imu_to_base_translation": imu_to_base[:3, 3].tolist(),
+            "imu_to_base_rotation": imu_to_base[:3, :3].ravel(order="C").tolist()}
