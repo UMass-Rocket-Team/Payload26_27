@@ -2290,3 +2290,666 @@ accuracy, independent-wheel acceptance and mission thresholds remain separate
 F/G work. The new covariance does not repair the previously recorded D2 drift or
 certify statistical calibration. No additional localization tuning, deletion-box
 patch, commit, push or PR was made. **STOP at the Component E review before F/G.**
+
+## 2026-12-04 — Component E operator visual review
+
+The lead reported **“visual verification looks good”** after running the
+Gazebo/RViz manual demo. This completes the requested qualitative visual review
+alongside E's automated validation. It is operator-reported evidence; no new
+numerical accuracy measurement or on-Pi result is implied. IMU remains 100 Hz,
+D2's deferral remains, and the deletion-box draft remains unapplied.
+
+The lead asked for Component F's scope. F implementation/testing has not been
+authorized by that question. Preserve the gate before F: independent
+feedback-based wheel-odometry verification, followed by G's broader validation.
+
+## 2026-12-04 — Component F independent wheel-odometry checkpoint
+
+**Authorization and status.** After E's successful operator visual review and
+an explanation of F, the lead said **“go.”** This authorizes F verification of
+the existing wheel controller. **F is PARTIAL:** feedback conversion, direction,
+motion, independence and TF checks passed in the evaluated motion intervals,
+but full recordings exposed intermittent startup timestamp/cadence anomalies.
+Do not silently accept those recordings or begin G. No production controller,
+sensor, estimator, model, world or launch change was made. IMU remains 100 Hz;
+D2's approved deferral and the unapplied deletion-box draft remain unchanged.
+
+### Configuration and interfaces verified
+
+Queried the real controller and controller manager, and independently read each
+run's expanded model. The configuration matches the existing authoritative
+`Rover/config/drivetrain/tracked_rover_controllers.yaml`:
+
+| Setting | Observed |
+| --- | --- |
+| Driven joints | `left_wheel_joint`, `right_wheel_joint`; continuous joints, +Y axes |
+| Wheel radius / separation | 0.0275 m / 0.094 m; matches expanded collision geometry/joint origins |
+| Feedback | `position_feedback=true`, `open_loop=false` |
+| Manager update / odometry publication | 100 Hz / configurable `publish_rate=50.0` Hz |
+| Velocity rolling window | 10 samples |
+| Independent topic | `/diff_drive_controller/odom`, `nav_msgs/msg/Odometry` |
+| Localization frames / wheel TF | `wheel_odom` / `base_link`, `enable_odom_tf=false` |
+| Standalone frames / wheel TF | `odom` / `base_link`, `enable_odom_tf=true` |
+| Pose and twist covariance diagonals | All zero in the existing configuration; uncalibrated |
+
+No wheel adapter, encoder integrator, fusion, selector, fallback, hardware
+protocol or slip correction was added. The C++ gateway remained the sole
+publisher to `/diff_drive_controller/cmd_vel`. The existing controller remained
+the sole publisher of its wheel-odometry topic. Actual body TF matched canonical
+odometry in localization mode and wheel odometry in standalone mode, with one
+body transform per observed stamp and no competing `wheel_odom -> base_link` or
+global native Point-LIO edge.
+
+### Probe, motion and scoring
+
+Added opt-in test-only `Rover/tests/localization/verify_wheel_odometry.py`.
+It starts existing C&C and real Gazebo in private ROS domains/Gazebo partitions,
+records measured joint positions/velocities, request/downstream commands, wheel
+and canonical odometry, actual TF, sensor counts and native Gazebo model poses.
+It reuses the retained ignored headless wrapper and temporary landmark corridor;
+it is not a clean-clone entry point without those fixtures. No fixture is
+required in rover runtime. Logs/data are under ignored
+`Rover/artifacts/localization/f/`.
+
+Scenarios cover stationary, forward, reverse, both turn directions, combined
+translation/rotation and return-to-start requests. The requested path is not
+assumed to be the actual path. Existing scripted-source durations use steady
+wall time; scoring windows use observed command acquisition stamps. Distinct
+runs therefore need not travel identical simulated distances.
+
+Offline wheel-increment reconstruction uses measured joint angles, without
+commanded velocity as an input. Reported twist is checked against measured
+position derivatives with the configured rolling window. Numerical probe
+tolerances accommodate asynchronous 100 Hz feedback sampling: 0.3 mm / 0.006 rad
+per increment and 0.006 m/s / 0.015 rad/s twist differences. Cadence diagnostics
+check increasing odometry stamps, 45–55 Hz overall and gaps below 100 ms (five
+nominal periods). These are probe checks, **not newly approved mission error or
+startup tolerances**. The existing startup freshness criterion remains 0.5 s.
+
+Truth is the native Gazebo `tracked_rover` model pose, whose reference is the
+first URDF link `base_link`. Use a common initial planar pose only; no trajectory
+fit, wheel-as-truth comparison or truth feedback into an estimator. Interpolate
+between truth samples at most 20 ms apart, reporting unmatched coverage.
+Gazebo repeats poses at the frozen stamp during pause and can slightly change
+their values: repeated identical samples are counted; timestamps with differing
+poses are excluded entirely and reported, rather than selecting a favorable
+duplicate. All evaluated intervals retained over 98% truth coverage.
+
+### Results and retained failures
+
+Seven real launches covered five main scenarios, including three standalone
+captures while correcting the observer. Results are deliberately separated:
+
+| Run | Result |
+| --- | --- |
+| `localization` | **Full-run PASS**: 2,058 wheel samples, 49.98785 Hz over 41.15 simulated seconds, max gap 30 ms. All wheel samples matched truth. Measured-feedback increment differences at most 0.150 mm / 0.000400 rad; twist differences 0.001667 m/s / 0.005556 rad/s. |
+| `standalone-exact-truth-comparison-failure` | Original analysis failed an overly strict bit-exact paused-truth assertion. **Corrected analysis PASS** on the retained capture: 1,908 wheel samples, 49.98689 Hz, max gap 30 ms, correct standalone TF/defaults and no LIO/canonical output. Original failed measurements remain; see `corrected-analysis.json`. |
+| `imu-exit` | **Full-run PASS**: wheel/joint/truth/clock/commands continued during subsequent actual forward/turn/reverse motion; IMU and canonical output stopped. After settling, 932 wheel samples at 49.97316 Hz, max gap 30 ms. |
+| `lidar-exit` | Required stream and canonical output stopped; wheel motion/feedback/TF checks passed in the diagnostic active-motion window. Post-failure wheel stream: 943 samples, 49.99735 Hz, max gap 22 ms. **Full-run FAIL retained** because of a 351 ms startup gap, before movement. |
+| `estimator-exit` | Native/canonical output stopped; wheel motion/feedback/TF checks passed in the diagnostic active-motion window. Post-failure wheel stream: 939 samples, 49.99733 Hz, max gap 24 ms. **Full-run FAIL retained** because of a 140 ms startup gap, before movement. |
+| `standalone` | Pause/resume and diagnostic active-motion checks passed. **Full-run FAIL retained** because of a 308 ms startup gap, before movement, with 32 repeated joint-state stamps. Active-motion wheel cadence was 50 Hz, max gap 26 ms. |
+| `standalone-initial-pause-observer-failure` | Excluded observer failure: expected native truth publication to stop completely during pause. A blocking service call also caused observer queue loss. Replaced the service wait with spinning while the service process runs. Original capture/log/source remain. |
+
+The LiDAR-exit capture also contains 32 repeated joint-state stamps during its
+startup anomaly. No wheel-stamp duplicates or regressions were observed in
+these captures. All three genuine cadence anomalies occurred before the first
+nonzero movement request. Their later motion intervals passed the same
+feedback/TF/direction checks; these diagnostic windows **do not turn the failed
+full recordings into passes**. They retain 0.25 s of preceding joint history for
+the rolling-twist comparison. See `steady-motion-analysis.json` in each folder.
+
+The cause of the startup timing anomaly is **not established**. This is not
+proof of encoder staleness or publisher-side message loss: native receipt counts
+and controller-side timing were not instrumented. One captured interval shows
+repeated controller joint stamps while the observed simulation clock advanced.
+The observed gaps are below the existing 0.5 s startup freshness limit, and
+none occurred during the scored commanded motion. Review their significance
+and isolate clock/controller/observer timing before choosing any correction.
+
+Standalone pause held the simulation stamp, with **zero wheel and joint
+messages over one wall second**, while the existing gateway published 20 zero
+commands. Resume restored wheel messages without a clock reset. Native clock
+and pose messages repeated their frozen acquisition stamps; repeated message
+counts alone are not evidence of advancing physics.
+
+### Wheel accuracy characterization and limits
+
+In the fully passing localization-mode run, Gazebo traveled **1.99948 m**.
+Wheel-only position RMSE was **0.04746 m**, max **0.12333 m**, final
+**0.00730 m**. Peak heading error was **0.20845 rad (11.94 degrees)**. Actual
+final displacement from the initial position was 0.04023 m: this was a
+return-to-start request, not a perfectly closed measured path.
+
+The corrected standalone capture traveled **2.06659 m**, with wheel position
+RMSE **0.04263 m**, max **0.10858 m**, final **0.00862 m**. Full recorded turn
+segments consistently showed wheel yaw about **21.2–21.3% greater than actual
+Gazebo yaw**. For example, one steady segment reported 0.832 rad wheel yaw
+against 0.68570 rad truth. Straight steady segments agreed closely in the
+current ideal simulator. The turning difference is consistent with skid-steer
+contact/slip, rather than incorrect conversion of measured wheel rotation;
+this experiment does not uniquely identify every physical cause.
+
+These are wheel-only results. Point-LIO still supplies canonical `/odom` in
+localization mode; no LIO accuracy improvement or wheel fusion is claimed.
+No physical radius/separation calibration or mission acceptance follows from
+these short simulated paths. Zero wheel covariance is not an uncertainty
+estimate suitable for future fusion.
+
+The existing ros2_control model exposes position and velocity state interfaces,
+without an encoder acquisition-age interface. A whole-physics pause does not
+test a hardware driver returning frozen values while controller updates
+continue. Fresh wheel-odometry publication alone cannot certify fresh hardware
+feedback; actual encoder fault handling and calibration remain drivetrain/hardware
+work. No hardware feedback freeze was injected or claimed resolved.
+
+### Reproduction, preservation and next gate
+
+From the graphical or headless development container at repository root, after
+sourcing ROS and the existing built overlay and ensuring retained fixtures exist:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source Rover/install/local_setup.bash
+python3 Rover/tests/localization/verify_wheel_odometry.py localization \
+  --output Rover/artifacts/localization/f/new-localization --domain 225
+```
+
+Select `standalone`, `imu-exit`, `lidar-exit` or `estimator-exit` for the other
+scenarios, using a new output directory and isolated domain/partition. The probe
+exits nonzero on failed checks and retains recordings; do not rerun until a
+failure disappears and then discard it. `--analyze-only` rechecks a previously
+passing capture without starting Gazebo. Detailed diagnostic analysis of failed
+runs is retained separately under `f/`, with the original failure intact.
+
+Runtime used the existing ARM64 Jazzy container, `diff_drive_controller`
+4.43.1 and `gz_ros2_control` 1.2.20. `baseline-preservation.json` confirms all
+**17** prior E source/test fingerprints unchanged and no tracked production
+runtime-path diff. `checkpoint-summary.json` records the partial result and
+all seven launches. Each launch exited zero, all managed children exited
+cleanly, and no recorded child PID, temporary world or temporary controller file
+survived. Final syntax/whitespace and process cleanup checks accompany the
+checkpoint. Existing production source was unchanged, so no rebuild or repeated
+unrelated package suite was required; standalone real motion was the relevant
+C&C regression.
+
+**STOP — F PARTIAL, awaiting review of startup timestamp/cadence findings before
+corrective changes or G.** No new mission tolerance, production change, commit,
+push or PR is approved by this verification checkpoint.
+
+## 2026-12-07 — F startup timing investigation and isolated correction candidate
+
+**Authorization/status.** After the lead asked what remained, the proposed next
+step was a focused startup-timing investigation. The lead said **“go.”** This
+follow-up established a controller timestamp-source defect and independently
+observed ROS publication/delivery stalls. A narrow dependency correction was
+prepared and exercised **only in isolated diagnostic processes**. **F remains
+PARTIAL:** the candidate addresses clock provenance but does not establish
+continuous delivery. No installed dependency, production source/default,
+sensor rate, map setting or drivetrain calibration was changed. Review the
+candidate and remaining delivery finding before consequential dependency/ROS
+configuration changes or G. IMU remains 100 Hz; the deletion-box draft remains
+unapplied and D2's deferral remains intact.
+
+### Confirmed clock mechanism
+
+Pinned upstream sources were saved with URLs/hashes under ignored
+`Rover/artifacts/localization/f-startup/source/`:
+
+- [`gz_ros2_control` 1.2.20](https://github.com/ros-controls/gz_ros2_control/blob/1.2.20/gz_ros2_control/src/gz_ros2_control_plugin.cpp)
+  supplies native Gazebo simulation time to controller-manager read/update calls.
+- [`controller_manager` 4.50.0](https://github.com/ros-controls/ros2_control/blob/4.50.0/controller_manager/src/controller_manager.cpp)
+  uses its asynchronously updated ROS clock for controller timing and passes
+  its own `now()` to controller updates, rather than forwarding the supplied
+  simulation timestamp. The relevant sites in the retained source are the
+  `current_time` calculation and `trigger_update` call.
+- [`diff_drive_controller` 4.43.1](https://github.com/ros-controls/ros2_controllers/blob/4.43.1/diff_drive_controller/src/diff_drive_controller.cpp)
+  uses that update stamp for wheel integration and publication scheduling.
+  A frozen stamp can prevent fresh scheduled odometry publication, followed by
+  catch-up publication when the clock advances. Average rate alone misses this.
+
+Test-only tracing recorded the actual manager update arguments, ROS-clock
+reads/overrides, and later ROS publication calls. It forwarded calls unchanged
+except in explicitly labeled counterfactual/candidate experiments. Tracing was
+limited to launch-owned Gazebo server processes, with no installed-library
+replacement or persistent preload configuration.
+
+In natural `natural-trace-1`, Gazebo supplied increasing times at exactly 10 ms
+steps while the manager read **1.292 s** at an update supplied **1.620 s**:
+**328 ms behind**. During the corresponding 327.61 ms wall interval, 33 manager
+updates advanced physics by 320 ms. The independent native-clock observer
+continued receiving 1 ms acquisition steps, and the independent ROS-clock
+observer's largest receipt gap in that interval was **1.887 ms**. This was not
+a whole-physics pause. The wheel stream developed a **337 ms timestamp gap**.
+
+A separate unmodified localization capture, `localization-natural-trace`,
+observed **639 ms** maximum controller-clock lag and a **652 ms wheel timestamp
+gap**. This extends the earlier 0.14–0.351 s observations; those older numbers
+are not a guaranteed maximum. These follow-up probes requested zero motion.
+Another untraced capture had a 29 ms maximum wheel gap, confirming the problem
+is intermittent rather than an unconditional failure.
+
+The traced boundary is established: the controller process can use late ROS
+time despite receiving current simulation time directly. The exact middleware
+lock, scheduling event or discovery operation that delays clock handling is
+not established. Three read-only parameter-query bursts in
+`natural-query-trace` did not reproduce a large lag (3 ms maximum in that run);
+do not assign the cause to those queries or DDS discovery without further evidence.
+
+### Controlled clock delay and candidate
+
+The diagnostic launch optionally remaps only the simulation controller process's
+clock subscription to `/diagnostic/controller_clock`. A test relay forwards the
+real `/clock` and briefly withholds it; external clock, sensor and estimator
+sources continue normally. The production model/world files are untouched.
+After waiting three wall seconds beyond controller readiness, the settled
+comparison withheld that clock for **350 ms wall time**:
+
+| Measurement | Installed manager (`steady-relay-delay`) | Candidate update function (`steady-relay-delay-candidate-v2`) |
+| --- | --- | --- |
+| Maximum underlying ROS-clock lag | 347 ms | 346 ms |
+| Wheel timestamp gap around hold/recovery | 360 ms | 20 ms |
+| Joint-state repeated stamps, full capture | 34 | 0 |
+| Joint-state maximum timestamp gap | 356 ms | 10 ms |
+| Wheel fresh acquisition rate around hold/recovery | 49.951 Hz, with the gap | 50 Hz |
+
+The candidate leaves the delayed ROS clock delayed: it forwards the valid
+nonzero simulation timestamp supplied by Gazebo for controller scheduling and
+controller updates. It does not restamp an already-produced odometry message,
+change sensor acquisition times, interpolate measurements, or alter estimator
+state. The fallback behavior for other modes remains the original source path.
+
+The reviewable proposal is ignored artifact
+`f-startup/PROPOSED-controller-manager-supplied-simulation-time.patch`, against
+upstream `controller_manager` 4.50.0. Its two timing sites are guarded by
+`use_sim_time_`, ROS clock type and a nonzero supplied timestamp. The exact
+modified update-function body plus unchanged upstream utility helpers was
+compiled against the installed headers into `candidate_update.so`. Only the
+diagnostic server's update call was directed to that function. The live process
+mapping was recorded in `loaded-candidate-libraries.json`.
+
+This is **function-level integration evidence**, not a complete patched-package
+build, upstream package test pass, portable dependency installation or approval
+to adopt the correction. Do not put the diagnostic preload into production launch.
+A proper reproducible dependency integration/build/regression remains a separate
+reviewed step. No hardware-mode runtime test was performed.
+
+Two earlier controls also remain recorded: a clock-read counterfactual restricted
+to a manager-update call, and initial relay holds one second after readiness.
+Those early 350 ms wall holds spanned about 684 ms of advancing simulation time
+while Gazebo caught up. Their larger gaps are reported rather than assuming wall
+time equals simulation time. The settled comparison above avoids that ambiguity.
+
+### Motion regression and remaining publication/delivery limit
+
+`localization-candidate-motion` ran the existing F motion probe with the isolated
+candidate function. **Full probe PASS**:
+
+- 2,118 wheel samples over 42.35 simulated seconds, **49.98819 Hz**, maximum
+  timestamp gap 30 ms; 4,289 joint samples at **100 Hz**, max gap **10 ms**.
+- Measured-feedback increment comparison agreed within 3.54e-12 m and 7.85e-16 rad.
+  Rolling-twist comparison agreed within 6e-15 m/s and 2e-14 rad/s.
+- Stationary, forward/reverse, both turn directions and combined/return motion
+  checks passed. All 2,118 wheel samples matched truth within the configured
+  interpolation coverage. Actual travel was 2.13103 m; wheel-only position
+  RMSE/max/final were 0.04532 / 0.11799 / 0.00625 m. This is a different actual
+  path from the older run, not an estimator-accuracy improvement comparison.
+- The observed 443 canonical body TF messages exactly matched canonical poses;
+  no conflicting wheel/native body TF appeared. Controller parameters and
+  standalone defaults were unchanged. IMU interval remained 0.01 s.
+
+**Do not generalize that pass to continuous delivery.** The short
+`localization-candidate` capture still had a **320 ms wheel acquisition-stamp
+gap** and about **343 ms receipt gap**, despite the candidate and uninterrupted
+10 ms native manager update arguments. In `publication-candidate`, acquisition
+stamps stayed regular (30 ms max wheel / 10 ms max joint), but the observer still
+had a **344.54 ms wheel receipt gap**. Accurate stamps do not guarantee prompt
+publication or receipt.
+
+Additional `rcl_publish` tracing in `publication-stock` recorded a **332.163 ms
+joint-state publication call**, during which **32 manager updates** continued.
+The installed `realtime_tools` 3.14.1 publisher uses a separate publishing thread
+and returns to its realtime-accepting state after publication. This gives a
+concrete publication-side explanation for some dropped/skipped output samples.
+In that capture wheel publication calls themselves stayed below 0.886 ms;
+in `publication-candidate` the largest wheel/joint publication calls were
+1.337 / 0.711 ms. Receipt-side delays can therefore remain without a matching
+long publication call. These traces locate separate timing boundaries; they
+do not identify a particular RMW lock or prove a universal fix for startup stalls.
+
+The wheel turning/slip bias, zero wheel covariance, physical calibration,
+time-reset restart requirement and lack of a continuous mission supervisor
+remain as previously documented. No Point-LIO tuning, 1,000 Hz IMU adoption,
+wheel fusion or automatic driving policy is justified by this investigation.
+
+### Artifacts, reproduction and review gate
+
+Ignored `Rover/artifacts/localization/f-startup/` contains the pinned source
+manifest, tracer/probe/build scripts, exact proposed patch, raw captures and
+per-process CSV traces, `clock-summary.json`, and the explanatory
+`clock-provenance.png` / `.svg`. The figure uses held last-received stamps between
+messages, not invented intermediate publications. Example commands after ROS
+and the existing workspace overlay are sourced in the development container:
+
+```bash
+python3 Rover/artifacts/localization/f-startup/build_trace.py
+python3 Rover/artifacts/localization/f-startup/probe_startup.py \
+  --run new-natural-trace --domain 160 --trace
+python3 Rover/artifacts/localization/f-startup/analyze_clocks.py
+```
+
+The recorded matrix covers natural traced/untraced startup, relay without hold,
+early/settled deliberate clock holds, counterfactual clock reads, parameter-query
+bursts, the exact candidate function and normal motion. Fourteen diagnostic
+captures completed cleanly, including the one strict F motion PASS; deliberately
+invalid clock-delay controls are captured evidence, not functional passes.
+Three setup attempts were excluded and retained: an incorrect Gazebo executable
+path, an initial tracer symbol-resolution crash, and a candidate run started
+before its test-library build was ready. None is labeled a product failure or
+included as passing evidence. The setup was corrected before the accepted runs.
+
+`baseline-preservation.json` verifies the prior 17 E fingerprints and F probe
+fingerprint unchanged; package verification checks the installed controller
+manager against its package records. Final cleanup and source fingerprints
+accompany the checkpoint. The existing container is left available. No commit,
+push, PR, ROS dependency installation or production correction was made.
+
+**STOP — focused investigation complete; F remains PARTIAL pending review of the
+candidate timestamp correction and residual startup delivery stalls.** The
+handoff's dependency-change and G gates remain in effect.
+
+## 2026-12-07 — F complete-package correction build and regression follow-up
+
+**Authorization/scope.** After the remaining work was explained, the lead said
+**“go”** to building and regression-testing the startup correction. This follow-up
+uses a complete, isolated controller-manager package instead of the previous
+single-function prototype. Production adoption and G remain separate review
+gates. The source/default preservation and runtime results are recorded below;
+100 Hz IMU, 0.01 s estimator interval, D2's deferral and the unapplied map-deletion
+draft are unchanged.
+
+### Complete package and review artifact
+
+The exact upstream ros2_control **4.50.0** archive was downloaded into ignored
+`Rover/artifacts/localization/f-package/`; `source-manifest.json` records its URL
+and SHA256 `9907d1e7a5d4e5ba19adc6866290fad909c272f5f37b3fd37c4300f535db0ed4`.
+The original manager implementation matches the previously retained upstream
+source byte for byte. Installed controller-manager/interface/hardware/message
+packages are 4.50.0; Gazebo control is 1.2.20, diff-drive 4.43.1 and realtime_tools
+3.14.1. Full Debian revisions are retained in `installed-versions.txt`.
+
+The separate `f-package/ws` builds the complete controller_manager library,
+node, Python tools, generated parameters and upstream tests against the matching
+underlay. Unmodified hardware_interface and hardware_interface_testing sources
+from the same archive supply the upstream test plugins. These libraries live
+only in the ignored overlay; no package is installed into `/opt/ros/jazzy` or
+the normal `Rover/install`.
+
+The complete stock manager build took **113 s**. The final candidate build took
+**26.2 s**, with Release optimization and BUILD_TESTING enabled. Existing
+upstream warnings are retained in build logs. The candidate implementation is
+exactly the earlier two-site clock-source draft, not an expanded correction.
+
+Review artifact:
+`f-package/PROPOSED-controller-manager-supplied-simulation-time-with-tests.patch`.
+It includes the correction, seven focused unit cases and their CMake target.
+`generate_review_patch.py` dry-runs/applies this combined patch to a temporary
+pristine package and confirms that all three changed files exactly match the
+compiled source. The two supporting hardware packages are unmodified.
+
+### Focused regressions and complete upstream suites
+
+All **seven focused cases pass** against the complete candidate package:
+fresh stamps/periods during a frozen ROS clock, slower-controller scheduling,
+operation before the first clock message, zero-time fallback with a started
+clock, rejection of zero time without a clock, asynchronous timestamp delivery,
+and preservation of the hardware clock/period path. On the complete stock
+package, the four relevant simulation cases fail and the other three pass.
+This is a retained negative control, not a stock acceptance pass.
+
+The complete candidate upstream invocation ran **22 CTest runners: 20 passed,
+two failed**. The failures are six individual strict wall-timing cases in
+`test_controller_manager` and one strict sleeping-policy case. All seven new
+timestamp cases pass within that invocation as well. `colcon test-result`
+reports 265 checks / nine failures because its count includes wrapper failures;
+that is not nine distinct functional failures. No assertion or tolerance was
+relaxed; ROS2_CONTROL_STRICT_TIMING_TESTS remains **ON**.
+
+The stock baseline retains nine passing runners from `log-test-stock-v3` and
+the remaining twelve from `log-test-stock-final`: **20 of 21 upstream runners
+pass**, with one individual spawner case failing to contact the manager service
+within its original one-second timeout. That exact case passes on an isolated
+retry. The original whole-record failure remains recorded. The patched full
+suite passes that spawner runner; do not turn the stock retry into a claim that
+startup service delivery is guaranteed.
+
+Setup attempts are retained separately. The initial test environment lacked
+upstream hardware fixtures; the declared hardware_interface_testing package
+provides the required test_actuator classes. Spawner tests also needed the
+declared Python coverage dependency. **coverage 7.6.1** was installed only in
+`f-package/python-deps/`, with wheel URL/hash in `coverage-install.json`.
+Incomplete attempts were stopped and affected tests rerun; they are not passes.
+An initial compile error in the new test's time constructor was corrected before
+the accepted negative control/candidate runs. No system Python/apt packages were
+changed. Logs and exact commands remain in this directory and its README.
+
+### Paired strict-timing repeats
+
+`compare_timing.py` reran the six failing manager cases in the order
+**stock, candidate, candidate, stock**, using the same test executable and
+unchanged strict assertions. Each private process's actual loaded manager DSO
+and hash were checked. Stock uses a byte-identical copy of the installed
+unmodified manager; candidate uses the complete newly built package library.
+There is no clock override, function trampoline or LD_PRELOAD in this comparison.
+
+The two stock repeats each fail **one of six** cases on a strict wall-periodicity
+bound. Candidate repeats fail **one of six**, then pass **all six**. Stock's
+average-periodicity failures include **86.496 Hz** and **80.174 Hz** against the
+original 90 Hz lower bound; one candidate period was **6.214 ms** against the
+6.5 ms lower bound. These results reproduce timing sensitivity outside the
+candidate and do not establish a clean full upstream pass or a new algorithmic
+regression. The hardware-mode time-selection path is unchanged by the guarded
+patch; VM scheduling sensitivity is an inference, not a proven sole cause.
+
+The unchanged sleeping-policy overrun case was also repeated after each run:
+stock passes both, candidate passes once and fails once. Its original comparison
+uses a **500 microsecond** wall-time tolerance. This failure remains recorded;
+it was not fixed or waived. See `paired-timing.json`, `paired-sleeping.json`,
+per-repeat XML/logs and the complete failed upstream suite results.
+
+### Full-package rover runtime checks
+
+The serial runner used private ROS/Gazebo domains and byte-identical copies of
+the existing stationary diagnostic launch/probe. It sourced the complete test
+overlay only in candidate children and recorded the actual loaded manager DSO
+for every server. **No tracer, LD_PRELOAD or function interposition was used.**
+All new captures stay under `f-package/`, preserving the older `f-startup/`
+evidence and scripts.
+
+The controlled hold withheld only the controller process's clock for 350 ms
+wall time, after the existing three-second settling period. In the measured
+hold/recovery window:
+
+| Measurement | Installed stock manager | Complete candidate package |
+| --- | --- | --- |
+| Maximum wheel timestamp gap | 354 ms | 20 ms |
+| Maximum joint-state timestamp gap | 354 ms | 10 ms |
+| Repeated joint-state stamps | 34 | 0 |
+| Wheel fresh acquisition rate | Gap followed by catch-up | 50 Hz |
+
+These stationary captures are controlled diagnostic evidence, not functional
+mission passes. The candidate's **whole capture** still had a 30 ms maximum
+wheel acquisition gap and **122.548 ms** maximum wall receipt gap. Within the
+hold/recovery window its wheel receipt gap was 22.158 ms. Do not substitute
+the favorable controlled window for the whole recording or assume accurate
+acquisition timestamps guarantee timely receipt.
+
+The existing strict F probe then ran five motion/fault scenarios using the
+complete candidate package:
+
+| Scenario | Full result | Wheel samples / rate | Maximum acquisition gap |
+| --- | --- | --- | --- |
+| Localization motion | PASS | 2,055 / 49.98783 Hz | 30 ms |
+| Standalone C&C, including pause/resume | PASS | 2,033 / 49.98770 Hz | 30 ms |
+| IMU bridge exit | **FAIL** | 1,128 / 49.40815 Hz | **220 ms** |
+| LiDAR bridge exit | PASS | 1,160 / 49.97844 Hz | 30 ms |
+| Estimator exit | PASS | 1,144 / 49.97814 Hz | 30 ms |
+
+The passing recordings verify measured-feedback position/twist conversion,
+motion directions, independent wheel output, expected frames/TF ownership and
+unchanged controller parameters. Localization matched all **403** observed
+canonical body TF messages exactly to canonical poses. Its wheel-only truth
+characterization was **1.97582 m** travel, **0.04520 m** position RMSE and
+**0.01885 m** final position error. These are wheel-reference measurements on
+this particular route, not a new Point-LIO accuracy claim or an improvement
+comparison against a different driven path. Standalone retains its existing
+paused-truth ambiguity handling; one sample was unmatched/excluded there.
+
+The failed IMU-exit recording has simultaneous wheel/joint gaps from **1.550 s
+to 1.770 s**, before the IMU exit at **3.195 s** and the first nonzero downstream
+command at **8.830 s**. The full failure is retained; this test did not pass.
+After the existing failure-settling window, wheel output continued for **956
+samples at 49.84342 Hz**, with an 80 ms maximum gap. Those earlier-in-the-probe
+independence/rate checks passed, but the later whole-record cadence assertion
+failed before feedback/truth analysis. No cropped diagnostic window is promoted
+to a full pass. This specific capture did not trace native manager updates or
+publication calls, so it does not identify the precise boundary responsible for
+its gap. It confirms that the timestamp-source correction is insufficient to
+guarantee uninterrupted output delivery.
+The unchanged F observer uses SensorDataQoS (depth 5); capture-side queue loss
+is also possible. Publication tracing or a simultaneous deeper-queue observer
+is needed to separate producer stalls from recorder delivery/drop behavior for
+this particular event. Do not identify it as a controller-update or IMU sampling
+failure from subscriber stamps alone.
+
+LiDAR-exit and estimator-exit recordings retained **927 / 932** settled
+post-failure wheel samples at **50 Hz**, each with a 20 ms maximum gap. Their
+healthy streams continue and canonical output stops as expected. The IMU
+interval queries remain **0.01 s**. No sensor tuning, fusion, startup tolerance
+change, wheel calibration or driving policy was introduced.
+
+### Existing regressions, preservation and next gate
+
+With the normal Rover overlay and isolated candidate overlay sourced, the
+existing rover_control/rover_localization `colcon test` completes in **129.6 s**;
+`colcon test-result --verbose` reports **66 checks, zero errors/failures/skips**.
+The separate existing localization/sensor pytest invocation reports **69 passed,
+17 skipped** in **78.32 s**. The default pytest invocation skips opt-in executable
+and Gazebo cases; the seven real launches above and executable tests in colcon
+are recorded separately rather than counted as those skipped cases passing.
+Commands, exit codes and logs are retained in `rover-regressions.json` and the
+corresponding log files. No production rebuild was needed because those sources
+did not change.
+
+Final `preservation-and-cleanup.json` verifies all **18** prior E/F source/test
+hashes unchanged, the installed controller-manager library hash unchanged,
+clean package verification for controller-manager/hardware-interface/controller-
+interface, and no production-path diff. Only the three described files differ
+in the copied candidate source; supporting hardware sources are unchanged.
+All **seven** runtime launches exit cleanly, with no recorded surviving children,
+temporary world/controller files or remaining managed ROS/Gazebo processes.
+The check was repeated after the existing regressions completed. Python syntax
+and `git diff --check` pass. The existing container remains available; no commit,
+push, PR, installed dependency replacement or production/default change occurred.
+
+`results.json`, `checkpoint-summary.json`, the complete source/patch manifests,
+all negative/failed attempts, loaded-DSO mappings and README retain the restartable
+evidence. The combined review patch contains exactly the correction and tests
+that were built. It is **not adopted** into the normal dependency setup.
+
+**STOP — the authorized complete-package build/regression checkpoint is complete;
+F remains PARTIAL.** Review the correction and the retained timing/delivery
+limits before dependency adoption. For the new 220 ms event, the next diagnostic
+distinction is publisher-side loss/stall versus depth-5 observer delivery/drop;
+the timestamp correction alone does not answer that. Mission thresholds,
+continuous supervision, Pi measurements and hardware calibration remain outside
+this checkpoint. Preserve the separate G gate, 100 Hz decision, D2 deferral and
+unapplied deletion-box draft. A clean full upstream strict-timing pass or
+uninterrupted real-time delivery has not been established.
+
+## 2026-12-07 — Component F closeout with accepted startup limitations
+
+**Authorization and disposition.** The lead asked to limit the remaining work.
+The proposed closeout was one final publication-versus-reception check, then
+closure with any unresolved startup limitation explicitly accepted, while the
+manager patch remains experimental. The lead replied **“proceed with the
+closeout.”** This authorizes the scoped closeout/deferral; it does not authorize
+production dependency adoption, new tolerances or G.
+
+**F is CLOSED WITH ACCEPTED STARTUP LIMITATIONS.** Measured-feedback wheel
+semantics, motion directions, frames/TF ownership and continued independent wheel
+output have the prior verification evidence. Intermittent simulation startup
+publication/delivery timing and strict VM wall-timing limits are accepted and
+deferred. The earlier failed recordings and upstream suite results stay failed;
+this status is not a clean all-tests-pass or a continuous delivery guarantee.
+
+### One final diagnostic and result
+
+Ignored `Rover/artifacts/localization/f-closeout/` retains the single attempt,
+source/build commands, raw publication trace, independent receipt streams,
+original F recording, analysis and preservation/cleanup manifests. There were
+no retries, broad sweeps, changed test tolerances or production source edits.
+The existing unmodified F **IMU-exit** probe was run once against the already
+built isolated candidate package, in private ROS domain 201.
+
+A separate lightweight process subscribed simultaneously at best-effort queue
+depths **5 and 2,000**. A test-only tracer confined to the launch-owned Gazebo
+server recorded `rcl_publish` entry/return for wheel and joint messages. It
+forwarded calls unchanged and intercepted **no clock or controller update
+function**. Process mappings verified the complete experimental manager DSO and
+the publication tracer; defined-symbol checks confirm the absence of time/update
+overrides. The trace retained **6,974 rows** without overflow, and all recorded
+publication calls returned success.
+
+| Measurement | Wheel odometry | Joint states |
+| --- | --- | --- |
+| Largest observed publication-stamp gap | **240 ms** | **230 ms** |
+| Longest publication-call elapsed wall time | **225.960 ms** | **230.262 ms** |
+| Published stamps in common receiver coverage | 1,143 | 2,340 |
+| Published stamps missing from original recorder / depth-5 / depth-2,000 receiver | 0 / 0 / 0 | 0 / 0 / 0 |
+| Largest publication-stamp gap from first nonzero command onward | 20 ms | 10 ms |
+
+Two wheel gaps span **1.420–1.620 s** and **1.720–1.960 s**. No intermediate
+wheel stamps were published, and the lightweight receivers saw the same gaps as
+the original recorder. The corresponding wheel publication calls elapsed
+**184.577 / 225.960 ms**. Joint gaps/call durations align with those events.
+This identifies **publication-side stalls in this new recording**, rather than
+queue loss in the original recorder. The exact middleware lock/scheduling cause
+is not established; instrumentation itself may affect timing. The historical
+220 ms event is not retroactively assigned a cause with certainty.
+
+All large gaps ended before IMU bridge exit at **3.865 s** and the first nonzero
+downstream command at **8.883 s**. From that command onward, observed wheel/joint
+publication gaps were **20 / 10 ms**; maximum publication-call durations were
+**0.854 / 0.735 ms**. After the existing failure-settling window, **948 wheel
+samples** continued at **50 Hz** with a **20 ms** maximum gap. These characterize
+this later interval, not a proof that a future moving run cannot stall.
+
+**The original full F probe still FAILS** its unchanged whole-record cadence
+assertion and exits 1. Feedback/truth analysis after that assertion is not
+claimed for this run. The runner/receiver capture and managed shutdown complete
+successfully; the failed whole recording is preserved without relabeling or
+cropping it into a pass. Its startup limitation is explicitly carried into this
+closeout under the lead's approved plan.
+
+### Preservation and scope after closure
+
+The final check verifies **18 prior E/F source/test fingerprints unchanged**,
+the prior complete-package artifact hashes unchanged, the installed manager
+library hash unchanged and clean package verification for controller-manager,
+hardware-interface and controller-interface. The one launch exits cleanly, the
+independent observer exits 0, and no managed children, ROS/Gazebo runtime or
+temporary world/controller files remain. Python syntax and `git diff --check`
+pass. Existing broad regression results remain the preceding **66 colcon checks
+and 69 pytest passes / 17 expected skips**; they were not rerun because no
+production code/configuration/dependency changed.
+
+Normal bringup retains the installed stock manager; the timing correction stays
+experimental. Production IMU remains **100 Hz / 0.01 s**, D2 remains deferred,
+and the deletion-box draft stays unapplied. Existing wheel turn/slip bias,
+uncalibrated covariance, full-restart requirement after time reset and absence
+of a continuous mission supervisor remain documented. This closeout adds no Pi,
+hardware or mission accuracy acceptance.
+
+**STOP — F closeout complete with accepted/deferred startup limitations.** Do not
+reopen the investigation or rerun suites without a new finding/change or lead
+request. **G and production dependency adoption each require separate approval.**

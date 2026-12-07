@@ -6,6 +6,44 @@ config`). Preserve uncommitted documentation changes; no new commits or pushes.
 
 ## Current decision and next gate
 
+**Current December 7 closeout:** the lead approved the one-check limitation
+closeout with **“proceed with the closeout.” F is CLOSED WITH ACCEPTED STARTUP
+LIMITATIONS.** The final check confirmed a real publication-side startup gap
+(240 ms wheel gap, publication call up to 225.960 ms), seen by both lightweight
+receivers and the original recorder. It occurred before motion and before IMU
+exit; the full strict recording remains failed. Exact middleware cause and
+continuous delivery are deferred. The experimental timing patch remains
+unadopted; 100 Hz / 0.01 s and the D2 deferral remain. Read the final validation
+closeout and `f-closeout/` evidence. Stop before separately authorized G or
+production dependency adoption. Older PARTIAL statements below are historical.
+
+**Earlier December 7 complete-package follow-up:** the next “go” authorized the
+isolated full dependency build and regressions. The complete manager candidate
+builds; all seven focused timestamp cases pass. Real rover clock-delay tests
+show **354 ms stock / 20 ms candidate** gaps. Four of five strict motion/fault
+scenarios pass, but an IMU-exit capture retains a 220 ms startup gap before
+movement/failure injection. The full upstream suite retains strict wall-timing
+failures; paired repeats also fail on stock. **F stays PARTIAL; the candidate is
+not adopted.** The combined correction/tests patch and full evidence are under
+ignored `Rover/artifacts/localization/f-package/`. Review the newest validation
+section before dependency adoption or G. No D2 reopening or 100 Hz change.
+
+**December 7 focused F follow-up:** controller timing was traced to late ROS
+clock reads replacing directly supplied Gazebo simulation time. A review-only
+dependency candidate passed a controlled clock-delay comparison and full F
+motion probe, but it is not installed; independent ROS publication/delivery
+stalls remain. F stays PARTIAL. Read the newest validation section and
+`complete_localization_handoff.md` before choosing dependency changes or G.
+This does not reopen the deferred IMU/acceleration work or change 100 Hz.
+
+**December 4 update: E's operator visual review passed; the lead then authorized
+F with “go.” F verification is PARTIAL.** Wheel feedback/motion/TF and
+independence checks passed in evaluated motion intervals, but full recordings
+retain 0.14–0.351 s startup cadence gaps. No production settings changed. Read
+the latest F checkpoint in `localization_validation.md` and current
+`complete_localization_handoff.md`; review F before corrective changes or G.
+Older next-gate statements below are historical.
+
 The lead explicitly directed **“keep 100 hz and proceed.”** Production remains
 **100 Hz / `mapping.imu_time_inte=0.01`**; 1,000 Hz is diagnostic only. Further
 D2 tuning/sampling investigation is deferred by approval, with the aliasing and

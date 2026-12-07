@@ -4,11 +4,88 @@ You are continuing localization development for the UMass Rocketry IREC Payload 
 
 ## Start here
 
+**Current status — December 7 F closeout:** after the proposed single diagnostic
+and explicit limitation closeout, the lead said **“proceed with the closeout.”**
+**F is CLOSED WITH ACCEPTED STARTUP LIMITATIONS.** This accepts and defers the
+documented simulation startup timing issue; it does not turn failed full
+recordings or strict upstream timing checks into passes. Read the newest
+closeout section in `localization_validation.md` and ignored
+`Rover/artifacts/localization/f-closeout/`.
+
+The one diagnostic confirmed publication-side stalls in its new capture:
+wheel publication calls took up to **225.960 ms**, with a **240 ms** stamp gap;
+the original recorder and lightweight depth-5/depth-2000 receivers all observed
+the same gaps, with no published stamps missing over common coverage. The gaps
+ended by **1.960 s**, before IMU exit (**3.865 s**) or movement (**8.883 s**).
+During movement the observed wheel/joint publication gaps were **20 / 10 ms**;
+948 settled post-IMU-exit wheel samples continued at 50 Hz. The strict full
+probe still fails on its startup gap, and that failure is retained. The exact
+middleware/scheduling cause and universal delivery guarantees remain unresolved.
+
+Normal bringup/dependencies remain unchanged. The complete timestamp correction
+stays experimental; no clock function/update override was used in this last
+publication-only diagnostic. IMU stays **100 Hz / 0.01 s**, D2 remains deferred,
+and the map-deletion draft stays unapplied. **Stop before G or production
+dependency adoption; each needs separate approval.** Do not reopen the startup
+investigation or rerun broad suites without a new finding/change or lead request.
+
+**Earlier follow-up (December 7, complete package):** the lead said “go” to the
+proposed complete-package build/regression step. The exact controller-manager
+4.50.0 correction now builds as a complete isolated package, with seven focused
+tests passing and a combined correction/tests patch under ignored
+`Rover/artifacts/localization/f-package/`. Real rover processes were verified to
+load that package without preload/interposition. A controlled clock hold gives
+**354 ms stock / 20 ms candidate** wheel gaps and **34 / 0** repeated joint
+stamps. Four of five strict F motion/fault scenarios pass; IMU-exit retains a
+**220 ms startup wheel/joint gap before movement and before the injected exit**.
+The candidate clock probe also retains a **122.548 ms wall receipt gap** outside
+the controlled window. The full upstream suite is **20/22 runners passed**;
+strict timing failures remain, with stock/candidate paired repeats showing
+timing sensitivity in both. These are not clean universal passes or evidence
+that all delivery stalls are fixed. **F stays PARTIAL; the correction is not
+installed/adopted.** Read the newest validation section and combined patch before
+reviewing dependency adoption and residual startup delivery; G is not authorized.
+Do not repeat completed builds/sweeps without a new change or unresolved check.
+Production defaults remain 100 Hz / 0.01 s, D2 remains deferred, and the map
+deletion draft stays unapplied. The normal installed dependencies/source remain
+unchanged; all seven managed runtime launches cleaned up.
+Existing rover colcon regressions report 66 checks with zero failures; separate
+localization/sensor pytest reports 69 passed / 17 expected skips. Preservation
+and process cleanup were checked again afterward. The next unresolved diagnostic
+is whether the retained startup event is publication-side or observer queue loss;
+the F observer retains its original SensorDataQoS depth 5.
+
+**Earlier follow-up (December 7):** the lead authorized the focused F startup
+investigation with “go.” The controller manager was confirmed to substitute
+late ROS clock time for directly supplied Gazebo time. Natural traces reached
+639 ms lag / 652 ms wheel timestamp gap; these are intermittent startup effects,
+not IMU-rate/noise evidence. An isolated, review-only controller-manager patch
+kept 20 ms wheel intervals during a controlled clock hold and passed the full
+F motion probe. **It is not installed or adopted.** ROS publication/delivery
+stalls also remain independently observed, including a 332 ms publication call
+and a candidate capture with a 320 ms acquisition-stamp gap. **F stays PARTIAL.**
+Read the latest validation section and ignored `f-startup/` evidence/proposed
+patch. Full dependency packaging/tests and any adoption require review; G is
+not authorized. Production settings, including 100 Hz IMU, are unchanged.
+
+**Earlier authorization/checkpoint (December 4):** after reporting successful E
+visual verification and reviewing F's scope, the lead said **“go.”** F wheel
+verification is now **PARTIAL**. Measured-feedback conversion, direction,
+independence during IMU/LiDAR/Point-LIO exits, TF and evaluated motion intervals
+passed. Full recordings also exposed 0.14–0.351 s startup wheel-odometry gaps,
+with repeated joint-state stamps in two captures, before movement. Preserve the
+failed runs; do not promote diagnostic motion-only windows into full passes.
+Wheel yaw overestimated actual turning by about 21%; existing wheel covariance
+is zero. No production configuration/source was changed. Read the latest F
+checkpoint in `localization_validation.md` and ignored evidence under
+`Rover/artifacts/localization/f/`. Review the latest follow-up above before
+corrective changes or G.
+
 The D2 session started clean at `453ff77` (`Add reproducible config`) on `localization`, after the user committed D1. The earlier implementation commit was `a00036b22776f5a1d322b1bc316ce122ab8bfaed`; the branch descends from the teammate’s `imu-sensor` branch at `ee42924`. D2 documentation changes and ignored diagnostic artifacts were left uncommitted; no push or PR was made. Check the actual branch, commit, working tree and applicable `AGENTS.md` before editing. Preserve user and teammate changes.
 
 **Latest decision: the lead explicitly directed “keep 100 hz and proceed.”** Retain production `imu.yaml` at **100 Hz** and matching estimator interval **0.01 s**. D2 remains PARTIAL with approved deferral of further accuracy/sampling work; 1,000 Hz stays diagnostic, with no measured Pi-overload claim. Do not resume tuning, change sensor defaults or apply the deletion-box draft without further review.
 
-**Latest authorization: after reviewing E1 and the proposed converter/output correction, the lead said “go head, then rigorously test,” then asked to continue after an interruption.** This authorizes Component E implementation and testing. The output patch was presented before application; no additional sensor/algorithm tuning, deletion-box correction, F/G, commit, push or PR is authorized by that progression.
+**Earlier E authorization: after reviewing E1 and the proposed converter/output correction, the lead said “go head, then rigorously test,” then asked to continue after an interruption.** This authorized Component E implementation and testing. The output patch was presented before application; no additional sensor/algorithm tuning, deletion-box correction, G, commit, push or PR is authorized by that progression. F was subsequently authorized as recorded above.
 
 **Component E is implemented and rigorously tested; read its latest validation checkpoint.** `rover_localization/body_odometry` publishes full 3D `/odom` (`odom` / `base_link`) and alone broadcasts canonical `odom -> base_link`. Model-derived mounting transforms handle rotation/translation/turning lever arms. Native estimate stamps and real pitch/roll are preserved. Native TF is remapped to `/localization/native_tf`; `odom -> camera_init` is fixed identity. The simulation wrapper derives temporary controller parameters with wheel TF disabled and independent `wheel_odom` / `base_link` messages, leaving standalone C&C defaults unchanged. Shared launch/startup checks require canonical output and matching sensor/body/odometry TF.
 
@@ -16,7 +93,9 @@ The D2 session started clean at `453ff77` (`Add reproducible config`) on `locali
 
 Read the latest E checkpoint in [`localization_validation.md`](localization_validation.md) and `Rover/config/localization/README.md` for final test counts, failure evidence and commands. Ignored evidence is under `Rover/artifacts/localization/e2/`. Stock/mounted motion, same-domain restart and standalone C&C checks passed. All 25 new localization cases, 60 sensor/startup cases, 11 headless lifecycle cases and 8 failure scenarios passed, alongside the existing C&C suite. Tests include numerical covariance/rigid-body checks, executable invalid/stale/reset behavior and patch preservation. A discovered Point-LIO publisher lifetime crash was fixed and its failed run retained. One mounted-run native estimate was deliberately withheld because its gyro was stale; input completeness is not claimed.
 
-D3's time-only-reset continuity failure remains unresolved (E testing also observed no resumed wheel messages): the supported remedy is **Ctrl+C and full bringup restart**. The converter also latches unavailable on any backward clock jump, including while input is stopped. One-shot startup checks are not a continuous driving policy. There is no runtime mission supervisor, automatic stopping/switching/recovery, calibrated hardware uncertainty, fresh GUI acceptance, on-Pi performance result or mission accuracy acceptance. **Stop at the E checkpoint before F/G.** D2's approved deferral remains explicit.
+**Operator visual review completed December 4, 2026:** the lead reported “visual verification looks good” for the manual demo. This is qualitative operator verification, not an additional accuracy measurement. The later “go” authorized F verification as recorded above.
+
+D3's time-only-reset continuity failure remains unresolved (E testing also observed no resumed wheel messages): the supported remedy is **Ctrl+C and full bringup restart**. The converter also latches unavailable on any backward clock jump, including while input is stopped. One-shot startup checks are not a continuous driving policy. There is no runtime mission supervisor, automatic stopping/switching/recovery, calibrated hardware uncertainty, on-Pi performance result or mission accuracy acceptance. **F is closed with the latest documented limitations; stop before G or production dependency adoption.** D2's approved deferral remains explicit.
 
 Earlier diagnostic context is retained in [`localization_acceleration_handoff.md`](localization_acceleration_handoff.md): complete native-input replay, confirmed 100 Hz sampling aliasing, and the 120-second paired result (peak aligned pitch 0.555° → 0.474°, 3D position RMSE 0.0561 → 0.0641 m). The lead chose proceeding at 100 Hz with those limitations recorded. B3 was skipped with approval; C's gap/epoch/health limits remain relevant to final validation.
 

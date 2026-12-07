@@ -71,6 +71,28 @@ Pausing and resuming the same clock epoch is supported.
 
 ## Body odometry and TF contract
 
+For visual review in the current development checkout, a test-only demo is
+prepared under ignored `Rover/artifacts/localization/manual-review/`. From a
+graphical Dev Container terminal at the repository root, after closing earlier
+simulations:
+
+```bash
+bash Rover/artifacts/localization/manual-review/start_demo.sh
+```
+
+It reuses the tested landmark corridor in a temporary world and opens real
+Gazebo, RViz and the existing pygame controls. The production world and 100 Hz
+settings are unchanged. Wait for localization/controller readiness, then focus
+the pygame window: W/S move forward/reverse, A/D turn, release to stop. Drive
+forward briefly, stop, turn, then drive forward again. Compare actual motion in
+Gazebo with the rover/green odometry arrows in RViz; registered landmark points
+should remain approximately stationary as the rover moves. Green arrows show
+the estimate, not ground truth. Ctrl+C in the launch terminal stops the demo.
+Use a full restart after time reset. This is a manual qualitative check, not a
+numerical accuracy measurement. The preset/launch were parsed and inspected;
+the lead reported successful visual verification on December 4, 2026. The demo
+depends on retained ignored test fixtures and is not a clean-clone entry point.
+
 `rover_localization/body_odometry` is a small C++ output converter. The shared
 launch enables Point-LIO's reviewed output patch 0003 and passes the model-derived
 `imu_T_base` transform to the converter. The standard output is:
@@ -117,9 +139,59 @@ actual edges as well as parameters and endpoints.
 transform above. Native body debug clouds remain disabled because their literal
 `body` frame is not the rover's canonical body frame. PCD saving stays disabled.
 No `map` frame, global correction, source fusion, automatic fallback or continuous
-mission policy is added. GUI, physical calibration, mission validation and Pi
+mission policy is added. Physical calibration, mission validation and Pi
 performance remain separate gates. See the latest E checkpoint in
 `docs/rover_docs/localization_validation.md` for measured results and limitations.
+
+## Independent wheel odometry (Component F)
+
+The existing `diff_drive_controller` publishes `/diff_drive_controller/odom`
+from measured joint positions (`position_feedback=true`, `open_loop=false`).
+Its configurable publication rate remains 50 Hz. In localization mode its
+reference is `wheel_odom`, its child is `base_link`, and wheel TF is disabled.
+Standalone C&C retains `odom` / `base_link` and its wheel TF. No wheel adapter,
+fusion or automatic fallback is added.
+
+**Current F status, December 7 closeout: CLOSED WITH ACCEPTED STARTUP
+LIMITATIONS.** The lead approved the proposed one-check closeout. The final
+publication/receiver comparison confirms a real startup publication stall
+(240 ms observed wheel gap), before movement or the IMU exit. The full strict
+test still fails and is retained; startup timing is explicitly deferred, not
+fixed or declared a pass. The timestamp patch remains experimental, normal
+bringup is unchanged, and IMU remains 100 Hz. Read the final closeout in
+`docs/rover_docs/localization_validation.md`. G and dependency adoption require
+separate approval; earlier PARTIAL checkpoints below remain historical evidence.
+
+December 4 F verification was **PARTIAL**: measured-feedback conversion, motion,
+TF and independence during sensor/estimator exits passed in evaluated motion
+intervals. Full captures also exposed intermittent startup gaps of 0.14–0.351 s
+before movement, with repeated joint-state stamps in two runs. Preserve those
+failures. Steady turns showed wheel yaw about 21% greater than Gazebo truth,
+consistent with skid-steer slip. The existing wheel covariance remains zero;
+it is not calibrated uncertainty.
+
+The opt-in probe is `Rover/tests/localization/verify_wheel_odometry.py`; it uses
+retained ignored headless/landmark fixtures. See the latest F checkpoint in
+`docs/rover_docs/localization_validation.md` for commands, complete outcomes,
+diagnostic-window exclusions and the gate before corrective changes or G.
+
+The December 7 follow-up confirmed that the installed controller manager uses
+late ROS clock time in place of the current time supplied by Gazebo. A
+review-only dependency candidate passed an isolated clock-delay comparison and
+F motion probe; it is not installed. Independent ROS publication/delivery
+stalls remain, so F is still PARTIAL. See the newest validation checkpoint and
+ignored `Rover/artifacts/localization/f-startup/` for traces and the exact
+proposal. No sensor-rate change or production diagnostic preload is adopted.
+
+The subsequent authorized complete-package test is recorded under ignored
+`Rover/artifacts/localization/f-package/`. The complete correction builds and
+passes all seven focused timing cases; a real rover controlled hold gives
+354 ms stock / 20 ms candidate wheel gaps. Four of five strict F motion/fault
+scenarios pass, while IMU-exit retains a 220 ms startup gap before movement or
+the injected exit. The full upstream suite retains strict timing failures,
+also observed in paired stock repeats. **F remains PARTIAL and the dependency
+correction is not adopted.** Review the latest validation checkpoint and combined
+correction/tests patch before installation or G; retain production 100 Hz IMU.
 
 ## Reproduce the dependency
 
