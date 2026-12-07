@@ -4,6 +4,43 @@ You are continuing localization development for the UMass Rocketry IREC Payload 
 
 ## Start here
 
+For the next agent's Component G assignment, start with the focused
+[Component G handoff](localization_component_g_handoff.md). It preserves the
+closed F scope and G's remaining review gates; writing it did not start G.
+
+**Latest status — December 7 G2 long / G3 checkpoint:** the lead deferred
+algorithm improvement and authorized continuing G. One long existing-baseline
+run completed **900 simulated seconds / 130.055 m**; G3 offline scoring and
+passive CPU/RSS characterization are recorded, with **22 focused checks passed**.
+Localization RMSE/final error are **7.035 / 14.124 m**, dominated by height drift.
+Moving wheel/ROS-truth gaps reach **721 / 740 ms**, so timing observations extend
+beyond F's startup deferral. Keep them explicit; no corrective investigation or
+tuning was undertaken. Map counts/confirmed eviction and estimator ingestion /
+backlog remain unmeasured. **G3 checkpoint ready for review; stop before G4.**
+See the final validation section and ignored `g3/` evidence. This is measured
+characterization with limitations, not mission accuracy/resource or Pi acceptance.
+
+**Earlier status — December 7 G2 continuation:** six short scenarios and 14 focused
+checks completed. Sparse localization RMSE is 6.270 m; nominal square endpoint
+separation is 0.672 m. After reviewing these results the lead directed **“we can
+go back and improve the algorithms later, continue with G.”** Preserve those
+limitations and defer algorithm changes. Continue the remaining long-duration
+baseline and G3 characterization with existing defaults; no accuracy acceptance,
+dependency changes, or D2 tuning is implied. See the newest validation section
+and ignored `Rover/artifacts/localization/g2/` evidence. G2 documentation was
+interrupted originally and is now reconciled with the measured results.
+
+**Earlier status — December 7 G1 checkpoint:** the lead subsequently said **“go”**
+after reviewing G's scope. G1's native 3D truth audit and short motion smoke are
+complete for review; **stop before G2**. Gazebo's built-in OdometryPublisher plus
+one-way ros_gz bridge supplies test-only `/ground_truth/odom` without a custom
+converter or production change. Native offline truth was uniformly 50 Hz; the
+ROS truth capture retains startup delivery loss, alongside stock wheel/LIO
+startup gaps. Read the newest validation section and ignored `g1/` evidence.
+These are functional smoke/characterization results, not mission accuracy,
+continuous delivery or complete-estimator-ingestion acceptance. F's accepted
+limitations and the D2 deferral remain in force.
+
 **Current status — December 7 F closeout:** after the proposed single diagnostic
 and explicit limitation closeout, the lead said **“proceed with the closeout.”**
 **F is CLOSED WITH ACCEPTED STARTUP LIMITATIONS.** This accepts and defers the

@@ -2953,3 +2953,393 @@ hardware or mission accuracy acceptance.
 **STOP — F closeout complete with accepted/deferred startup limitations.** Do not
 reopen the investigation or rerun suites without a new finding/change or lead
 request. **G and production dependency adoption each require separate approval.**
+
+## 2026-12-07 — Component G1 truth audit and first smoke checkpoint
+
+**Authorization/gate.** After reviewing G's explanation, the lead said **“go.”**
+G1's first checkpoint is ready for review; **stop before G2**. This is functional
+smoke validation and short-run characterization with delivery limits retained.
+F remains closed with accepted startup limitations; D2 remains deferred.
+
+**Truth audit and implementation.** The new opt-in
+`Rover/tests/localization/verify_localization_truth.py` reuses F's private-domain
+lifecycle pattern, actual scripted C&C, one-shot readiness checks and retained
+A0/D2 headless/landmark fixtures. F only captured XYZ/yaw and scored planar wheel
+motion; G1 independently expands the actual latched URDF with `gz sdf -p`.
+`base_link` is the first/canonical SDF link with identity model-to-link pose.
+The model is spawned directly at world XYZ `(0, 0, 0.030)` m with zero rotation.
+The unchanged `rover_flat` datum has gravity `(0, 0, -9.8)`, no spherical datum;
+settled native height is about 0.0275 m. Truth frames are established independently
+of localization, rather than relying on F's model/body comment.
+
+Installed Gazebo **8.15.0** already provides `OdometryPublisher`: model world pose
+and simulation acquisition stamps, with `robot_base_frame` a label rather than
+a link selector. The probe attaches that native system through the test world's
+`entity/system/add` service: 3D, configurable nominal **50 Hz**, zero offsets/noise,
+`world` / `base_link`, `/ground_truth/odom`. Standard one-way ros_gz bridges
+`gz.msgs.Odometry` to ROS Odometry. Native TF is isolated on Gazebo Transport
+`/ground_truth/native_tf`, never bridged to ROS TF; truth never enters Point-LIO.
+No custom converter, production node/package, dependency patch or default change
+is needed. The actual temporary 68-landmark world, motion YAML, plugin request,
+expanded model and fixture hashes are retained. These ignored fixtures remain a
+clean-clone limitation for the later scenario stage. No explicit seed override
+was set, and deterministic repeatability is not claimed.
+
+Offline scoring retains XYZ/quaternions, linearly interpolates position and uses
+quaternion SLERP only across supported brackets of at most **20 ms**, inherited
+from F. It rejects extrapolation, invalid/regressing poses and ambiguous duplicate
+timestamps (quaternion sign alone is equivalent). The gap bound is data validity,
+not an attitude clamp or mission error threshold. One initial rigid alignment
+per independent odometry coordinate frame uses the **same 2.273 s timestamp**;
+there is no trajectory fit. Whole raw captures and unmatched/pre-alignment counts
+remain visible. Native acquisition records are the reviewed offline scoring
+reference; missing ROS samples are not filled or claimed as received.
+
+**Successful short run — `g1/smoke-03/`.** Normal Rover overlay, stock manager,
+100 Hz IMU / 0.01 s estimator interval, default 11 Hz LiDAR, private ROS domain
+**207** and unique Gazebo partition. Loaded mappings verify installed
+`/opt/ros/jazzy/lib/libcontroller_manager.so` and native odometry DSO **8.15.0**,
+without the experimental overlay/preload. ARM64 development VM: Linux 7.0.0-44,
+Python 3.12.3, NumPy 1.26.4, SciPy 1.11.4, rclpy 7.1.12, ros_gz_bridge 1.0.25,
+controller_manager 4.50.0. Exact versions/library hashes are in
+`g1/platform-versions.json`. HEAD remains `ec47e413e135a66a312bc572537860e6176c875a`;
+Point-LIO remains `a8e2d0d5090af97ead8dd4fac3d37cf3dbb33ff7`.
+
+- **Native truth:** 1,032 full 3D samples, **0.092–20.712 s**, exactly **50 Hz /
+  20 ms maximum gap**, with no duplicate/ambiguous/regressing stamps.
+- **Independent scene capture:** 1,229 samples, 19 ms maximum gap. All **57 exact
+  timestamp overlaps** match all seven native pose components exactly. Bounded
+  interpolation supports 1,031 native samples, with one unmatched endpoint;
+  largest interpolated differences are 0.00005644 m / 0.00011633 rad.
+- **ROS truth:** 982 poses/stamps match native records exactly. **34** native
+  records precede first ROS coverage and **16** more are missing inside common
+  coverage. ROS maximum gap is **200 ms before motion / 20 ms afterward**.
+  Bridge versus observer loss is unresolved; uninterrupted 50 Hz ROS delivery
+  is **not established**. Complete native records are a separate scoring path.
+- **Actual motion:** first nonzero request **8.016 s**; straight-request interval
+  traveled **0.555146 m** forward; positive-turn interval rotated **0.877152 rad
+  (50.26°)**. Transition/settling movement is also retained. Durations belong to
+  the source's steady clock; measured segments use acquisition-time requests
+  and truth, not inferred commanded distances.
+- **Output/TF:** all recorded poses finite/normalized, twists/covariances finite.
+  Sole `/odom` publisher is `rover_body_odometry`; downstream commands come only
+  from the gateway. **201** canonical body transforms match `/odom` pose/stamp
+  exactly, with no duplicate body stamps or competing body edges. Wheel TF is
+  disabled, its reference is `wheel_odom` / `base_link` at configured 50 Hz, and
+  only expected endpoints advertise `/tf`. Jazzy rclpy callback metadata lacks
+  per-message publisher GIDs; authority evidence uses endpoints, actual edges
+  and controller parameters as in E/F, without claiming that metadata.
+
+| Reviewed native-truth comparison | Canonical localization | Independent wheel |
+| --- | --- | --- |
+| Recorded / scored samples | 201 / 201 | 1,008 / 922 |
+| Before common alignment | 0 | 86 |
+| Unsupported truth samples after alignment | 0 | 0 |
+| Scored acquisition interval | 2.273–20.637 s | 2.290–20.702 s |
+| 3D position RMSE | 0.011290 m | 0.041329 m |
+| Maximum / final position error | 0.033959 / 0.009857 m | 0.083926 / 0.083926 m |
+| Maximum full orientation error | 0.003437 rad | 0.206860 rad |
+| Maximum / final wrapped heading error | 0.001316 / -0.000967 rad | 0.206860 / 0.206804 rad |
+
+Wheel whole-capture scored fraction is **91.47%** because 86 earlier samples
+precede alignment. Both streams have complete native truth support for their
+retained post-alignment samples; this does not establish unobserved outputs or
+sensor ingestion. Original live-run `measurements.json` retains its original
+ROS-truth comparison. Separate **`analysis-recheck.json`** is the reviewed native
+comparison and includes capture, original runtime-result and final scorer hashes.
+No further simulation was needed for this offline scoring clarification.
+
+**Startup gaps remain visible:** whole-capture wheel/canonical maxima are
+**249 / 273 ms**, compared with **23 / 91 ms** from first motion onward. F's strict
+failed cadence gate has not been rerun or relabeled. The G1 functional pass does
+not accept these gaps, prove complete estimator receipts, establish long-duration
+accuracy, calibrate covariance, or establish Pi/hardware feasibility. Mission
+accuracy/resource thresholds are still unselected.
+
+**Checks and attempts.** `test_truth_alignment.py`: **8 passed**, covering bounded
+interpolation/exact endpoints, yaw wrap/full attitude, ambiguous/quaternion-sign
+duplicates, three invalid-input cases, rigid 3D alignment retaining drift, and
+coverage accounting. The successful live smoke and offline recheck pass. Syntax
+and `git diff --check` pass. Broad colcon/pytest were not repeated for test-only
+Python/docs changes.
+
+`smoke-01` stopped on a probe metadata `AttributeError`; `smoke-02` stopped on
+`KeyError` after an incorrect first fix. Both failed attempts remain intact;
+their early startup aborts include negative/forced child exits, but no surviving
+runtime or temporary world/controller files. The final probe removes unsupported
+GID handling and signals the bridge's owned process group. `smoke-03` launch and
+bridge exit **0**, all launch children exit cleanly, and no managed processes or
+temporary world/controller files remain. Independent post-run inspection also
+found no live ROS/Gazebo run.
+
+Fingerprint comparison verifies **85 preexisting source/config/dependency/test
+files unchanged**. The user's preexisting overall-handoff edit and untracked G
+handoff were preserved and updated for this checkpoint. No commit/push/PR/merge,
+dependency adoption or tuning occurred. Raw evidence is Git-ignored under
+`Rover/artifacts/localization/g1/`; its README lists artifacts and source references.
+
+Reproduce inside the existing ROS container from repository root (choose a fresh
+output directory; live runs refuse overwrite):
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source Rover/install/local_setup.bash
+python3 -m pytest -q Rover/tests/localization/test_truth_alignment.py
+python3 Rover/tests/localization/verify_localization_truth.py \
+  --output Rover/artifacts/localization/g1/smoke-NEW --domain 207
+python3 Rover/tests/localization/verify_localization_truth.py \
+  --output Rover/artifacts/localization/g1/smoke-03 --domain 207 --analyze-only
+```
+
+**STOP — G1 first checkpoint ready for review; do not begin G2.** Native truth
+needs no custom converter approval. Keep ROS truth/startup delivery limitations
+explicit without reopening upstream timing investigations by default. Following
+review, the next stage is short configurable scenarios/reproducible fixtures;
+long-duration testing remains separately gated.
+
+## 2026-12-07 — Component G2 short scenarios and approved algorithm deferral
+
+**Authorization.** “start next” authorized the short G2 checkpoint. After the
+interruption, the lead reviewed its scope/results and directed **“we can go back
+and improve the algorithms later, continue with G.”** Record the poor accuracy
+and incomplete physical closure as deferred limitations and continue baseline
+validation. This does not accept mission accuracy or authorize tuning, dependency
+patches, defaults/interfaces changes, or reopening D2/F. Remaining G2 long-run
+and G3 measurements are the next work; G2 is not yet fully validated.
+
+**Implementation.** `localization_scenarios.py` and tracked
+`fixtures/headless-bin/gz` replace ignored A0/D2 helpers for the G probe. Rich
+uses G1's 66 panel/two-wall geometry; sparse has four separated landmarks;
+featureless has only flat ground. Equal temporary floor extents keep edges out
+of the local sensor view. Source world, physics, sensor and estimator settings
+are unchanged. The shim verifies launch-owned paths, adds headless rendering and
+forwards supported Gazebo `--seed 42`; actual server command/world/motion/model
+and hashes are saved. `Rover/tests/localization/README.md` describes clean-checkout
+usage. No custom runtime node, converter or dependency change is introduced.
+
+The probe now selects stationary, maneuvers or nominal-square scenarios. It
+checks the complete observed request sequence and actual translation/rotation
+signs against native truth. Maneuvers include forward, reverse, both turn signs
+and coupled motion, with stationary/settling intervals. Stationary has no nonzero
+request and is analyzed without requiring motion. Square requests four sides
+and four nominal quarter turns; physical shape/closure is measured, not assumed.
+
+**Six short runs, no retries.** ARM64 development VM, normal Rover install,
+stock controller manager, 100 Hz IMU / 0.01 s interval and 11 Hz LiDAR, private
+ROS domain 207 and unique partitions. Versions are recorded in
+`g2/platform-versions.json`; controller library hash matches G1's installed
+baseline. All poses are finite/normalized, observed canonical TF matches `/odom`,
+wheel TF remains disabled and gateway ownership is preserved. Functional pass
+labels describe these checks, not accuracy acceptance.
+
+| Case | Actual travel (m) | Localization position RMSE (m) | Wheel RMSE (m) |
+| --- | --- | --- | --- |
+| Rich stationary | 0.000000 | 0.000234 | approximately 0 |
+| Rich maneuvers | 1.759473 | 0.011025 | 0.057942 |
+| Rich nominal square | 2.773922 | 0.013908 | 0.381833 |
+| Sparse maneuvers | 1.763613 | **6.270074** | 0.056395 |
+| Featureless maneuvers | 1.755779 | **0.239270** | 0.048328 |
+| Rich identical-input repeat | 1.749994 | 0.011494 | 0.056440 |
+
+Sparse maximum/final localization errors are **8.773278 / 7.826403 m**, with
+maximum orientation error 6.889 degrees. Its sensor/estimator process liveness
+and finite outputs do not establish useful localization. Featureless is explicitly
+`CHARACTERIZED_DEGENERATE_SCENE`; maximum/final position errors are
+0.584173 / 0.366965 m. The cause of sparse error is not established by this
+matrix, and its worse result than featureless does not isolate an algorithm or
+sampling defect. No clamping, sweeps, tuning or rate changes followed.
+
+The rich nominal square ends **0.671862 m** from its starting position, with
+**288.884 degrees** total heading change. Individual commanded turn intervals
+rotate about 65–68 degrees, with additional settling motion. Pure-turn requests
+also translate. True geometric square/closed-loop coverage remains unverified;
+the lead's deferral permits continuing characterization, not claiming closure.
+
+Rich repeat uses identical seed, world hash and motion hash. Actual travel differs
+by **-0.009479 m** and localization RMSE by **+0.000469 m**. Existing source
+durations use steady wall time; equal inputs/seed do not promise identical
+simulation travel or filter output. No bitwise repeatability is claimed.
+
+All six native truth captures have **20 ms maximum acquisition gaps**. ROS truth
+has whole-capture gaps up to **260 ms** and 0–12 missing records inside common
+coverage. Whole canonical gaps reach **364 ms**; moving canonical gaps are about
+91 ms. Whole wheel gaps reach **208 ms**, with 23–30 ms maxima from first motion.
+These remain separate from F's accepted startup timing limits. All retained
+post-alignment estimate samples have native truth support; sparse/featureless
+exclude 2/3 pre-alignment canonical samples, explicitly reported. Native truth
+support says nothing about complete estimator sensor receipts.
+
+**Checks/preservation.** 14 focused tests passed (8 G1 controls and 6 fixture /
+scenario cases). Offline G1 capture regression gives unchanged canonical/wheel
+comparisons and bridge-loss accounting. All six launches and truth bridges exit
+0, with every launch child cleanly exited and no remaining world/controller
+files. Independent `/proc` partition inspection found no G2 process survivors.
+Source/dependency and prior G1 evidence fingerprint checks are retained under
+`g2/`. No production build/broad suite was repeated for test-only tooling.
+
+`g2/short-results.json` and `.csv` contain the measured matrix and capture hashes;
+`repeat-comparison.json`, raw per-case captures/logs, exact serial command script,
+executed source snapshots and focused-test record retain reproducibility.
+No commit/push/PR/merge occurred. The original documentation closeout was
+interrupted; this section completes that record without rerunning the matrix.
+
+**Disposition:** short G2 characterization complete with algorithm/physical-path
+limitations deferred by the lead. Continue the separately measured long-duration
+baseline and G3 scoring/resources. No mission thresholds or Pi feasibility are
+accepted by these short results.
+
+## 2026-12-07 — G2 long baseline and G3 scoring/resource checkpoint
+
+**Authorization/disposition.** The lead directed **“we can go back and improve
+the algorithms later, continue with G.”** G2's interrupted short-run record is
+now closed out above. One long baseline and G3 quantitative characterization
+are complete for review; map/instrumentation coverage remains partial. **Stop
+before G4.** Algorithm improvement, D2 tuning, dependency adoption and mission
+acceptance thresholds remain deferred/unapproved. Poor accuracy is retained,
+not relabeled as acceptable.
+
+### Tools and verification
+
+`long_straight` uses the existing scripted source: three wall seconds stopped,
+900 wall seconds forward at 0.15 m/s, then three stopped. The test additionally
+requires **at least 900 simulated seconds after observing C&C startup**, and
+completion of the whole timed script, under a 1,500 s monotonic wall deadline.
+This avoids assuming wall time equals simulation time; any additional tail is
+stationary. Geometry is the unchanged rich test corridor and seed 42. Runtime
+defaults remain 100 Hz IMU / 0.01 s, 11 Hz LiDAR and original map/filter settings.
+
+`localization_resources.py` passively reads `/proc` once per wall second for the
+estimator, Gazebo and recorder separately. CPU is normalized to **100% per one
+logical core**, without dividing by the VM's core count. It records process RSS,
+kernel VmHWM and raw CPU counters. No debugger, preload, dependency instrumentation
+or production diagnostic node is used. Sensor/output header receipt times are
+stored without raw cloud payloads or invented timestamps. Profile mode observes
+all delivered clock callbacks but retains at most 100 Hz in acquisition time,
+plus resets, to reduce recorder memory. Observed/retained counts are explicit.
+
+`score_localization.py` reuses G1's initial alignment and truth coverage. It adds
+one-second body-relative SE(3) error, final error/travel, stationary drift,
+physical closure coverage, observer receipt/age/freshness, observed real-time
+factor and resource summaries. Relative-pose interpolation keeps the inherited
+20 ms data-gap bound; unsupported pairs are counted, not fitted or extrapolated.
+Freshness preserves the existing **absolute sim-clock age and wall receipt age
+of 0.5 s**, and uses wall receipt ordering so delayed output cannot count as
+available in hindsight. Negative latest-clock ages are retained separately.
+The clock-observation fraction omits periods with no clock callbacks; it is **not
+continuous wall-time uptime**, isolated processing latency or a mission policy.
+
+**22 focused tests pass:** prior alignment/fixture controls, long-route input,
+Linux counter units/parenthesized names, CPU normalization, world-frame-invariant
+relative error preserving scale drift, unsupported pairs, receipt ordering,
+negative ages and the existing clock/wall freshness contract. A single short
+profiler smoke passed with an exact 20-simulated-second observation gate and all
+three process roles. No long-run retries, sweeps or broad upstream/colcon suites.
+
+### One long capture and accuracy
+
+`g3/long-straight-01/` completed **900.000 simulated seconds** after the C&C
+observation start. Native truth spans **0.020–904.320 s**; the common initial
+alignment is **2.637 s**. Actual measured travel is **130.055402 m**. The
+stationary tail is retained. Observed simulation/wall real-time factor is
+**0.962656**. Existing ARM64 development VM/container and normal Rover overlay
+were used. Actual process maps show the installed stock controller manager and
+Gazebo 8.15.0 truth publisher; source/dependency versions/hashes are retained.
+
+| Long-run metric | Canonical localization | Independent wheel |
+| --- | --- | --- |
+| Recorded / scored pose samples | 9,915 / 9,912 | 45,068 / 45,000 |
+| 3D position RMSE | **7.034748 m** | 0.000224 m |
+| Maximum / final position error | **14.125695 / 14.123612 m** | 0.001363 / 0.000014 m |
+| Final error / scored truth travel | **10.8597%** | 0.0000109% |
+| Maximum full orientation error | 0.197093 rad | approximately 0 |
+| One-second relative translation RMSE | 0.019619 m | 0.000089 m |
+| Supported / candidate one-second pairs | 9,852 / 9,901 | 35,148 / 44,950 |
+
+Final aligned localization error XYZ is **(-3.358214, +0.211279, +13.716930) m**;
+component RMSE is (1.790342, 0.127585, 6.801917) m. The actual path stays level.
+The error plot preserves full height/pitch behavior and shows accumulated drift;
+no clamps, trajectory fitting, filter/rate changes or deletion-box patch were
+applied. Finite/fresh-looking output clearly does not establish accuracy.
+Wheel performance here is an ideal simulated straight route, not physical encoder
+calibration, turning accuracy or authorization for fallback driving.
+
+All retained post-alignment estimate samples have native truth support. Three
+canonical and 62 unique wheel samples precede the common alignment. Wheel has
+six identical repeated stamps removed from scoring (45,062 unique poses before
+alignment filtering); duplicate counts remain visible. Unsupported one-second
+RPE pairs are **49 / 9,802** for localization/wheel. These are pairing/data-gap
+coverage counts, **not inferred sensor-loss counts**. Raw poses/twists/covariances
+are finite and poses normalized. All **9,900 observed** canonical body transforms
+match `/odom` pose/stamp, without duplicate body stamps or competing body edges;
+15 canonical message stamps lack an observed body transform. Complete TF delivery
+is not claimed. Sole `/odom` and downstream command publishers remain correct.
+
+### Timing, observed receipts and limits
+
+Native truth has **45,216 records at 50 Hz, 20 ms maximum gap**. ROS truth has
+45,033 records: all match native pose/stamp exactly, but **60** native records
+precede ROS coverage and **123** are absent within common coverage. ROS truth's
+maximum gap is **740 ms during motion**. Canonical/wheel whole and moving maximum
+stamp gaps reach **454 / 721 ms**. Observed IMU/LiDAR header maxima are
+**780 / 454 ms**. These **moving** events are additional limitations; F's accepted
+startup-only deferral does not establish their acceptability or cause.
+
+The observer received **90,142 IMU** and **9,942 LiDAR** headers. Counts and gaps
+describe this subscriber, not native sensor publication or estimator ingestion.
+Observed latest-clock-minus-stamp age can be negative (IMU minimum -0.802 s),
+showing that observer clock ordering/delivery cannot be treated as isolated
+measurement latency. Recorded-clock freshness is **89,805/89,810** localization
+observations and **89,809/89,810** wheel observations under existing criteria;
+those fractions do not count wall intervals without clock callbacks. All raw
+clock and wall receipt gaps/negative-age counts remain in the final score.
+899,099 clock callbacks were observed, with 90,001 retained by the documented
+capture policy. This deliberate retention is separate from transport loss.
+
+The existing read-only health check passed once at about 250.75 simulated seconds;
+that is a point observation, not continuous health or accuracy acceptance.
+No publication-side versus subscriber-side timing investigation was reopened.
+
+### Resource characterization and unmeasured coverage
+
+| Process | Mean CPU, one core = 100% | First / last RSS (MiB) | Peak RSS (MiB) |
+| --- | --- | --- | --- |
+| Point-LIO | **40.926%** | 166.496 / 171.914 | **173.273** |
+| Gazebo | 61.175% | 267.613 / 625.859 | 862.457 |
+| Recorder | 42.151% | 98.398 / 1,283.852 | 1,284.086 |
+
+Estimator sampling spans **936.264 wall seconds**, with maximum one-second CPU
+sample 54.983%. Whole capture RSS linear trend is **4.653 KiB/wall second**;
+this includes allocation/startup effects and is not a bounded-memory guarantee.
+Recorder trend is about **1.264 MiB/wall second** because raw evidence is retained
+in memory. Capture-phase process sampling ends before JSON serialization/offline
+scoring, so their memory/CPU peaks are not included. Recorder cost is substantial
+and reported separately from estimator cost. Active VM/observer load and source
+wall timing are part of these conditions; these are not on-Pi feasibility data.
+
+Map point count, confirmed eviction, estimator backlog and complete callback /
+filter input consumption are **unmeasured**: the unchanged public interface has
+no counters. The route supplies substantial actual travel, but travel and RSS
+cannot prove map eviction. No instrumentation/dependency patch or deferred map
+cleanup was adopted to fill those gaps. Accuracy/resource thresholds remain
+unselected; G3 is characterization with explicit incomplete coverage.
+
+### Evidence, preservation and next gate
+
+Primary reviewed metrics: `g3/all-scoring-final.json` and `metrics.csv` (six G2
+runs plus profiler smoke/long capture). Initial/reviewed scoring outputs are
+retained separately; offline freshness semantics were corrected to match the
+existing health contract, without rerunning or changing captured inputs.
+`long-position-error.png` and `long-resources.png` have reproducible plot scripts.
+Source snapshots/hashes, scored-input hashes, full raw records, versions,
+loaded-library maps and negative/unmatched coverage are retained in `g3/`.
+
+Both profiler smoke and long launch/bridge exit **0**, every launch child exits
+cleanly, no temporary world/controller files remain, and an independent process
+scan finds no G simulation survivors. Existing **85** source/config/dependency/
+test fingerprints and **107** G1 evidence files remain unchanged. Syntax and
+`git diff --check` pass. No commit, push, PR, merge or production change occurred.
+
+**G2 duration coverage complete; G3 baseline checkpoint ready for review with
+the limitations above. STOP before G4 recording/replay.** Preserve the lead's
+algorithm deferral and the newly measured moving gaps; future fixes, dependency
+instrumentation, mission thresholds and Pi acceptance remain separate decisions.
