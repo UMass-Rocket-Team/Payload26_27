@@ -233,3 +233,30 @@ executable tests cover malformed enriched output, freshness and reset latching;
 set `BODY_ODOMETRY_EXECUTABLE` to the normal installed body executable when
 running that pytest file directly (otherwise it skips). See the G5 checkpoint
 before beginning G6 final reporting/acceptance.
+
+## G6 offline report and final review
+
+With retained G2–G5 recordings/metrics and completed G6 check files present:
+
+```bash
+MPLBACKEND=Agg python3 Rover/tests/localization/report_localization.py \
+  --output Rover/artifacts/localization/g6/report-NEW
+```
+
+Run from the normal sourced ROS container, with a fresh output directory. The
+generator rejects changed/missing evidence fingerprints, consolidates existing
+reviewed metrics (no new simulation/trajectory fit), and writes full JSON,
+16 scenario/stream CSV rows, replay CSV, short XY and long XY/XZ trajectory
+figures and provenance hashes. Full 3D errors and unsupported coverage remain in
+the metrics even where a figure shows a projection. Connected samples do not
+establish continuous delivery. Raw data/bags/figures stay Git-ignored; a
+source-only clone does not contain the measured dataset. Initial output is
+retained separately from final figures after label/layout review.
+
+The [final review report](../../../docs/rover_docs/localization_component_g_report.md)
+records the exact scoped build/test commands, results, artifact paths and open
+criteria. G6's build passes, but its initial workspace regression has one gateway
+logging assertion failure plus its CTest wrapper; a passing isolated rerun does
+not clear that failure. Separate pytest has 94 passes / 11 opt-in lifecycle
+skips. Do not sum wrapper counts as unique checks or infer mission acceptance.
+Stop for final review; algorithms, thresholds and fault policy stay unchanged.

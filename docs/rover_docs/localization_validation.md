@@ -3643,3 +3643,99 @@ Wrong-frame output gating, complete ingestion under stress, timing, calibrated
 accuracy/covariance, mission thresholds, physical stale encoders, automatic
 fallback/recovery and Pi feasibility remain unaccepted. No algorithm tuning,
 dependency adoption, commit, push, PR or merge occurred.
+
+## December 7 — Component G6 final reporting and review package
+
+The lead's **“cotinue”** authorized G6 after G5. G6 began on clean `localization`
+HEAD `1b39cdf` (`Add testing for localization`), which includes preceding G work.
+The [standalone final report](localization_component_g_report.md) consolidates
+G1–G5 outcomes, commands, platform/configuration/dependency provenance, scenario
+metrics, plots and unresolved acceptance criteria. **Reporting is prepared for
+final review; mission/hardware acceptance and a green regression checkpoint
+are not established.** No algorithm tuning or production change occurred.
+
+### Offline deliverables
+
+Tracked `Rover/tests/localization/report_localization.py` validates G3's scored
+input hashes, G4 reviewed-input and bag hashes, and G5 scored-input hashes before
+using the retained results. It does not rerun simulations, invent samples or
+change existing scores. It generates:
+
+- `g6/report-final/report.json`: reviewed full metrics, 16 scenario/stream rows,
+  replay/fault evidence, fresh check outcomes, open criteria and source hashes.
+- `scenario-metrics.csv`: full 3D RMSE/max/final, heading/orientation, relative
+  error, actual travel, stationary/closure coverage, valid/paired/unmatched
+  fractions, gaps, sampled freshness, CPU/RSS and real-time factor.
+- `replay-comparison.csv`: G4 replay/live/truth measurements with supported counts.
+- `short-trajectories.png`: six short XY projections with equal axis units,
+  separate panel scales and explicit full-3D/received-sample caveats.
+- `long-trajectories.png`: XY and XZ views of the 900-sim-second / 130.055 m
+  trajectory, showing long height drift. Existing G3 time-error/resource figures
+  remain linked rather than duplicated or resimulated.
+
+Initial `g6/report/` is retained; short-panel labels were improved after image
+inspection by using clear XY projections, then final offline outputs were
+rendered once into `report-final/`. This changes visualization only; full 3D
+errors are unchanged. Both final figures were visually checked. Output/source
+hashes accompany the machine products. Raw artifacts remain ignored and a
+source-only clone does not include the measured dataset. Exact regeneration
+requires those retained captures/check files and a fresh output directory.
+
+### Fresh required checks
+
+Normal `/opt/ros/jazzy/setup.bash` and Rover overlay were explicitly sourced;
+no experimental overlay/preload was enabled. Existing C++17 and
+`-D_GLIBCXX_ASSERTIONS` settings were preserved. Build discovery stayed scoped to
+`Rover/src`, finding only Point-LIO, rover_control and rover_localization.
+Actual command arrays/cwd, versions/platform/environment, exits and durations
+are retained in `g6/checks.json` and driver logs.
+
+| Check | Measured result |
+| --- | --- |
+| `colcon build --base-paths src --executor sequential --symlink-install` with existing C++17/assertions flags | **3 packages finished, exit 0**, 1.052 wall s including driver overhead |
+| `colcon test --base-paths src --executor sequential --return-code-on-test-failure` | **Exit 1**, 132.214 wall s; one unique C&C logging assertion failure |
+| `colcon test-result --verbose` | **66 reported tests, 0 errors, 2 failure entries, 0 skips**, exit 1; entries are the case plus its CTest wrapper |
+| Remaining sensor/localization pytest | **94 passed, 11 expected opt-in lifecycle skips**, exit 0; 0.63 s pytest-reported |
+| One unchanged diagnostic gateway-case rerun | **1 passed**, 11.56 s pytest-reported; original full suite remains failed |
+| Syntax, whitespace, evidence/source preservation | Pass; all **85** prior production/config/dependency fingerprints unchanged |
+
+The separate pytest selection includes sensor/config/model/calibration/startup,
+truth alignment, scenarios, scoring/resources and bag controls. C&C transport,
+body executable and patch-helper suites were already exercised through colcon,
+so those were not redundantly rerun by that separate selection. The 11 skipped
+Gazebo lifecycle cases are explicit opt-in cases with prior E/F evidence; they
+are not fresh G6 runtime passes. No new GUI interaction or long simulation was
+needed for the report tool. Wrapper counts must not be added as independent
+unique tests.
+
+`test_gateway_event_logs` expected **one** `Decelerating to zero (source timeout)`
+event and observed **two**. Its original XML assertion and wrapper failure are
+preserved in copied `g6/colcon-results/`, initial result copies and full colcon
+logs. One targeted diagnostic rerun used the same test/configuration and only
+captured the child's `communicate()` output after shutdown; it passed with full
+output saved in `gateway-recheck-child-0.log`. No gateway source/test assertion
+was changed or weakened, no cause was established, and the full suite was not
+repeated to obtain green results. This is an **unresolved regression observation**,
+not a proven timing explanation or fixed issue. The test-result files continue
+to retain the original failure.
+
+### Preservation and final disposition
+
+Installed Point-LIO remains pinned to
+`a8e2d0d5090af97ead8dd4fac3d37cf3dbb33ff7`; the normal binary hash remains
+`f640049fcdba84effad590898686e4694a747501b01941f99173c28edc63a695`, matching G4/G5.
+`final-runtime-provenance.json` saves all three installed executable hashes and
+actual ARM64 platform. Final independent process inspection finds no managed
+estimator, converter, gateway, source, console, Gazebo or bridge survivors.
+Final source/output manifests and the checkpoint README retain provenance and
+commands; documentation handoffs now point to this report.
+
+**STOP for final review.** G's characterization/reporting package is prepared,
+but final acceptance remains unresolved: the initial C&C regression, mission
+accuracy/resource thresholds, sparse and long-run drift, actual closed-path
+coverage, map count/confirmed eviction/backlog, complete live/stress ingestion,
+continuous health/output/command policy, later delivery gaps, calibrated physical
+covariance/encoder-slip behavior and Pi/outdoor performance. D2 sampling/tuning
+and unadopted map/controller experiments remain deferred. No arbitrary tolerance
+was selected, no fallback/navigation/fusion/mission architecture started, and no
+commit, push, PR or merge occurred.

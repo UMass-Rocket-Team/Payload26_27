@@ -8,7 +8,23 @@ For the next agent's Component G assignment, start with the focused
 [Component G handoff](localization_component_g_handoff.md). It preserves the
 closed F scope and G's remaining review gates; writing it did not start G.
 
-**Latest status — December 7 G5 checkpoint:** the lead said **“continue”** after
+**Latest status — December 7 G6 final review package:** the lead's **“cotinue”**
+authorized reporting/final checks after G5. Read the standalone
+[Component G report](localization_component_g_report.md), final validation
+section and ignored `g6/README.md`. The offline generator verifies retained
+evidence hashes and emits JSON/CSV plus short/long trajectory figures; no long
+simulation or tuning was repeated. The scoped three-package C++17 build passes.
+Separate sensor/localization tests pass **94**, with **11 opt-in lifecycle skips**.
+The initial workspace test reports **66 / 2 failure entries**: one C&C gateway
+logging assertion and its CTest wrapper. One unchanged diagnostic rerun passes;
+the cause remains unresolved and the full suite remains failed. **STOP for final
+review; do not declare all regressions passed or mission/hardware acceptance.**
+Accuracy/resource tolerances, sparse/long drift, map/closure coverage, continuous
+health policy, stress ingestion and Pi/physical behavior remain unresolved.
+All **85** baseline fingerprints remain unchanged; no production/dependency
+changes, commit/push/PR/merge or next architecture work are authorized.
+
+**Earlier status — December 7 G5 checkpoint:** the lead said **“continue”** after
 G4. Four bounded stationary live input faults are characterized: dropped IMU,
 delayed LiDAR and individually wrong IMU/LiDAR frames. Original raw sensors and
 wheel feedback remain healthy; on-demand health rejects every fault. Wrong-frame

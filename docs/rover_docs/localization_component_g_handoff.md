@@ -29,9 +29,16 @@ fresh canonical output: there is no continuous input-health/output gate.
 Accelerated replay receives **1,753 / 1,771 IMU callbacks**, while its observer
 receives all inputs; all **201 clouds** and **190 outputs** still arrive. Fresh
 output does not prove complete ingestion. **31 focused checks passed**; no
-production or dependency changes. **G5 checkpoint ready for review; stop before
-G6 final reporting/acceptance.** Read the newest validation section and
-`Rover/artifacts/localization/g5/README.md`; G1–G4 evidence is retained.
+production or dependency changes. The lead's **“cotinue”** then authorized G6.
+The [final review report](localization_component_g_report.md), JSON/CSV and
+trajectory figures now consolidate G1–G5. The three-package build passes;
+additional pytest is **94 passed / 11 opt-in lifecycle skips**. Initial colcon
+results report **66 tests / 2 failure entries** for one C&C logging assertion and
+its wrapper. One unchanged targeted rerun passes; cause remains unresolved and
+the full suite remains failed. **G6 reporting prepared; STOP for final review.**
+Do not declare all regressions passed or mission/hardware acceptance. Read the
+newest validation section and `Rover/artifacts/localization/g6/README.md`;
+G1–G5 evidence is retained.
 Preserve subsequent review gates; do not request repeat approval for the recorded
 algorithm deferral or continuation. No tuning, dependency adoption or mission
 accuracy/resource acceptance occurred.
@@ -58,6 +65,8 @@ No commit, push, PR or merge is authorized by this handoff.
   status/HEAD and applicable `AGENTS.md`; preserve all subsequent user changes.
   G5 began at the same HEAD with the uncommitted G4 additions preserved;
   `g5/before/` and its manifest retain that starting state.
+  G6 began clean at `1b39cdf` (`Add testing for localization`), which includes
+  preceding G work. Current G6 report/tool/doc additions remain uncommitted.
 - The existing container was confirmed running as `f3c1455b7984`
   (`brave_hugle`). Recheck availability; do not recreate/delete it by default.
 - ROS 2 Jazzy, Gazebo Harmonic, C++17 rover code, Python test/analysis tooling.
@@ -267,6 +276,11 @@ Do not launch the full long-duration/scenario matrix before this checkpoint.
    scenarios/config hashes, raw artifacts and genuine outcomes. Record limits
    and coverage, update validation/docs, run relevant checks, and stop for final
    acceptance. Do not label all localization/hardware work complete by inference.
+   The final review package is now prepared in the linked report and ignored
+   `g6/report-final/`. Hash-verified source data yields 16 scenario/stream rows,
+   selective replay/fault evidence and trajectory figures. Required build/test
+   commands ran; the initial C&C logging regression is retained despite a passing
+   isolated rerun. No acceptance threshold or production fix is inferred.
 
 G's existing-baseline characterization does not reopen the deferred D2 tuning,
 sampling or map/rate sweeps. If a G finding requires one of those changes, stop
