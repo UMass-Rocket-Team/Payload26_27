@@ -110,3 +110,126 @@ Map-point count, confirmed eviction, estimator backlog and complete input loss
 are unavailable from the unchanged public runtime interface. RSS and subscriber
 counts do not establish them. VM measurements do not establish Pi feasibility
 or mission accuracy/resource acceptance.
+
+## G4 selective recording and fresh replay
+
+Run one short capture in a new directory, then replay serially in another
+private ROS domain, with the normal Jazzy/Rover overlay sourced:
+
+```bash
+python3 Rover/tests/localization/verify_localization_truth.py \
+  --output Rover/artifacts/localization/my-recording --domain 211 \
+  --scenario smoke --scene rich --seed 42 --record-bag
+python3 Rover/tests/localization/verify_localization_replay.py \
+  Rover/artifacts/localization/my-recording \
+  --output Rover/artifacts/localization/my-replay --domain 212 \
+  --speed 0.25 --timeout 180
+python3 -m pytest -q Rover/tests/localization/test_localization_bag.py
+```
+
+The opt-in recorder opens before simulation and stores original raw CDR bytes
+in rosbag2 SQLite. It selects sensor inputs, clock, static/dynamic TF, canonical
+and native outputs, wheel feedback, truth, both command topics and robot
+description. Bag timestamps are **system receipt times**; message acquisition
+headers remain untouched. Source/configuration snapshots, actual effective
+estimator/converter parameters, platform/dependency versions, source endpoint
+QoS, recorder QoS and bag hashes accompany the bag. Recorder QoS uses
+SensorDataQoS except transient-local static TF/description. Bag topic metadata
+leaves offered QoS empty; replay uses the explicitly saved/documented profiles.
+The truth probe also retains native Gazebo truth offline, the actual expanded
+model/world, motion script, scene and seed. This is additional recording load;
+a bag is not proof of complete acquisition or complete live estimator receipt.
+
+Use the selective replay helper above; playing every recorded topic into an
+active estimator domain would introduce competing output/TF publishers. The
+helper starts the **current installed** Point-LIO and body converter directly,
+with saved effective parameters and parameter read-back. It has no Gazebo,
+drivers or command source. Only original sensor messages are published, once,
+in acquisition-time order (IMU first on ties); original per-stream regressions
+and duplicate stamps are rejected before sorting. One generated `/clock`
+advances to original sensor acquisition values and holds at the end. The full
+recorded clock stream remains in the bag; its original wall delivery schedule
+is not reproduced. Fixed sensor mount chains come from the saved URDF and must
+match recorded static transforms. The fresh converter owns odom->camera_init
+and canonical body TF. Recorded dynamic TF, outputs, truth and commands remain
+offline. No measurements are resent, restamped or synthesized to fill gaps.
+
+GDB must be installed and child tracing permitted. It runs the unchanged
+estimator binary and reads existing `scan_count`, `publish_count` and final
+input stamps once after drain, then forwards SIGINT. There are no breakpoints,
+source patches or debugger state writes. Counter semantics require the pinned
+source and disabled debug cloud publishing (which otherwise decrements the
+IMU counter); do not reuse this assertion after an unaudited dependency change.
+Exact aggregate counts/final stamps, absence of timestamp rejection, a sole
+input publisher and an independent all-field sensor sequence comparison establish
+callback delivery for this recording. They do not prove each IMU was integrated
+or establish live throughput. Finite normalized outputs, frames, final-cloud
+drain and exact canonical TF are checked separately. Native floating timestamp
+conversion is allowed 1 ns when matching cloud output stamps.
+
+Replay/live/truth comparisons use the existing common-time initial SE(3)
+alignment and 20 ms interpolation bound. Coverage, startup differences and
+missing cloud outputs are reported. Differences are measured rather than
+bitwise compared; no mission/replay accuracy tolerance is silently selected.
+See the G4 validation checkpoint before beginning G5 faults.
+
+## G5 bounded fault characterization
+
+After G4 review, run the live cases **serially**, with new output names/private
+domains and the normal overlay sourced. Each uses zero requested motion:
+
+```bash
+python3 Rover/tests/localization/verify_localization_truth.py \
+  --output Rover/artifacts/localization/my-drop-imu --domain 215 \
+  --scenario stationary --scene rich --seed 42 --fault drop_imu
+```
+
+Other `--fault` choices are `delay_lidar`, `bad_imu_frame` and `bad_lidar_frame`.
+The existing observer forwards sensors onto test-only `/g5/imu` and `/g5/lidar`,
+and passes those topics to the existing estimator/startup launch arguments.
+Original `/imu/data`, `/lidar/points`, wheel feedback, clock and controller/gateway
+configuration remain independent. One fault starts a wall second after normal
+startup and lasts three wall seconds: drop all forwarded IMUs, delay forwarded
+clouds by at least 0.75 acquisition-clock seconds, or change only the copied
+message's frame ID. Delayed originals are released in order; end-of-window flush
+is an intentional backlog burst, separately journaled. No raw source message is
+mutated. These injections are opt-in test behavior, not production interfaces.
+
+`fault-receipts.jsonl` and `fault-measurements.json` retain raw/injected/output
+headers, receipt wall/clock/phase, validity, process states, exact fault actions,
+and 10 Hz passive readiness observations using the existing eight-sample / 0.5 s
+health criteria. A short on-demand health subprocess must return unavailable
+during each fault. This test observer does not introduce a runtime supervisor.
+Process liveness, valid input, fresh output and mission readiness are distinct.
+Check actual counts/ages; an output that remains fresh can still depend on a
+malformed sensor stream. Post-fault output resumption is observed behavior,
+not approval of automatic recovery or autonomous driving after sensor loss.
+
+For one bounded accelerated-input stress, reuse a G4 bag:
+
+```bash
+python3 Rover/tests/localization/verify_localization_replay.py \
+  Rover/artifacts/localization/my-recording \
+  --output Rover/artifacts/localization/my-overload --domain 219 \
+  --speed 10 --timeout 90 --characterize-overload
+```
+
+Only this explicit G5 mode allows speed >1 (maximum 10 requested), removes the
+normal 3 ms clock-delivery allowance and reports input callback shortfalls and
+missing/final outputs instead of requiring complete delivery. Original sensor
+stamps/payloads/order and SensorDataQoS are retained; no resend or synthesized
+measurement fills loss. Actual playback speed is reported: requested speed is
+not achieved speed. Existing counter reads still require the normal pinned
+binary/source. Observer receipt and estimator callback counts are independent.
+Output age uses the latest **published replay clock** as reference; it is not
+isolated processing latency. CPU is percent of one logical core, including the
+two-wall-second final drain; RSS is process memory, not map size. This short
+stress does not establish a capacity limit or identify a scheduling/DDS cause.
+Default G4 replay still requires exact callback delivery and final-cloud drain.
+
+E/F already retain missing-input, bridge/estimator/converter exit, pause/resume,
+and clock-rewind/full-restart evidence. Reuse those records. The existing body
+executable tests cover malformed enriched output, freshness and reset latching;
+set `BODY_ODOMETRY_EXECUTABLE` to the normal installed body executable when
+running that pytest file directly (otherwise it skips). See the G5 checkpoint
+before beginning G6 final reporting/acceptance.

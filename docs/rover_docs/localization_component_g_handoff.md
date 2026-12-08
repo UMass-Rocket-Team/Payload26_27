@@ -14,8 +14,24 @@ The remaining G2 long baseline has now observed **900 simulated seconds** with
 **130.055 m** actual travel. G3 scoring/resource characterization is ready for
 review, with map counters/backlog/complete ingestion still unmeasured. Long-run
 localization RMSE/final error are **7.035 / 14.124 m**; moving delivery gaps are
-also retained, beyond F's accepted startup-only limitation. **Stop before G4.**
-Read the newest validation section and `Rover/artifacts/localization/g3/README.md`.
+also retained, beyond F's accepted startup-only limitation. The lead's next
+**“continue”** authorized G4. One selective rosbag smoke and fresh-estimator
+replay now verify **1,771 IMU / 201 cloud callbacks**, with no resend/restamp,
+**190 canonical estimates / exact body TF matches** and **27 focused checks**.
+Replay/live position RMSE over common coverage is **1.992 mm**. Recorded IMU
+gaps reach **270 ms**; five post-first-output clouds have no output despite
+callback receipt. This proves aggregate replay callback delivery, not complete
+live acquisition, per-sample integration or throughput/mission accuracy.
+The lead's next **“continue”** authorized G5. Four bounded stationary live input
+faults are characterized; raw sensors/wheel feedback continue and on-demand
+health returns unavailable. Wrong-frame sensor messages nevertheless leave
+fresh canonical output: there is no continuous input-health/output gate.
+Accelerated replay receives **1,753 / 1,771 IMU callbacks**, while its observer
+receives all inputs; all **201 clouds** and **190 outputs** still arrive. Fresh
+output does not prove complete ingestion. **31 focused checks passed**; no
+production or dependency changes. **G5 checkpoint ready for review; stop before
+G6 final reporting/acceptance.** Read the newest validation section and
+`Rover/artifacts/localization/g5/README.md`; G1–G4 evidence is retained.
 Preserve subsequent review gates; do not request repeat approval for the recorded
 algorithm deferral or continuation. No tuning, dependency adoption or mission
 accuracy/resource acceptance occurred.
@@ -37,9 +53,11 @@ No commit, push, PR or merge is authorized by this handoff.
 - Host repository: `/home/adi-sath/Payload26_27`; ROS workspace: `Rover/`.
 - Container mount: `/workspaces/Payload26_27`.
 - At handoff preparation, branch was `localization`, HEAD
-  `ec47e413e135a66a312bc572537860e6176c875a` (`Additional testing and documentation`).
-  The working tree was clean before this handoff was added. Recheck current
+  `6c749b8` (`Feat more long term testing and error reporting`) at G4 start.
+  The working tree was clean when G4 began. Recheck current
   status/HEAD and applicable `AGENTS.md`; preserve all subsequent user changes.
+  G5 began at the same HEAD with the uncommitted G4 additions preserved;
+  `g5/before/` and its manifest retain that starting state.
 - The existing container was confirmed running as `f3c1455b7984`
   (`brave_hugle`). Recheck availability; do not recreate/delete it by default.
 - ROS 2 Jazzy, Gazebo Harmonic, C++17 rover code, Python test/analysis tooling.
@@ -229,12 +247,22 @@ Do not launch the full long-duration/scenario matrix before this checkpoint.
    estimator namespaces. Truth is offline scoring only. Prove input delivery
    and comparable outputs at the appropriate boundary; do not silently resend,
    restamp or invent measurements to claim completeness.
+   The short G4 checkpoint is now characterized: see the new recording/replay
+   helpers and README. GDB reads existing counters in the unchanged installed
+   binary after drain; no dependency tracing patch or older D2 binary is used.
+   Remaining live capture gaps/output skips are retained for review.
 4. **G5 faults:** reuse E/F containment checks; add only missing delay/drop,
    malformed-input, reset and overload characterization needed for G. Distinguish
    process liveness, sensor health, readiness and ongoing valid estimates.
    Preserve independent healthy streams and report staleness honestly. Physical
    encoder stale-feedback handling, automatic fallback/recovery and degraded
    autonomous driving policies remain separate designs.
+   The short G5 checkpoint now adds test-only dropped IMU, 0.75 s delayed LiDAR,
+   individual wrong-frame sensor cases and accelerated-input stress. All four
+   live runs use zero commands. Source/raw independence, health, liveness and
+   output freshness are distinct. Wrong-frame output gating and stress IMU
+   callback loss remain measured limitations; neither was fixed or accepted as
+   mission behavior. Stop before G6.
 5. **G6 report/review:** JSON/CSV metrics, plots, exact commands, versions,
    scenarios/config hashes, raw artifacts and genuine outcomes. Record limits
    and coverage, update validation/docs, run relevant checks, and stop for final

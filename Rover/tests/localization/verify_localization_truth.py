@@ -277,10 +277,15 @@ def main():
                         help="minimum simulated seconds observed after C&C starts; script must also finish")
     parser.add_argument("--profile-resources", action="store_true",
                         help="passive CPU/RSS sampling and sensor/output receipt metadata; retain clock at 100 Hz")
+    parser.add_argument("--record-bag", action="store_true",
+                        help="selective test-only rosbag2 recording, including original sensor payloads")
+    parser.add_argument("--fault", choices=("drop_imu", "delay_lidar", "bad_imu_frame", "bad_lidar_frame"),
+                        help="G5: one bounded test-only estimator input fault; stationary scenario required")
     parser.add_argument("--max-interpolation-gap-ms", type=float, default=20,
                         help="data validity bound, not a motion/error acceptance threshold")
     parser.add_argument("--analyze-only", action="store_true", help="write a separate recheck; retain original runtime results")
     args = parser.parse_args()
+    assert not args.fault or (args.scenario == "stationary" and not args.analyze_only), "fault runs require zero-motion stationary scenario"
     assert 0 <= args.domain <= 232 and 0 <= args.seed <= 2**32-1
     assert all(math.isfinite(v) and v > 0 for v in (args.timeout, args.truth_hz, args.max_interpolation_gap_ms))
     assert math.isfinite(args.min_sim_duration) and args.min_sim_duration >= 0
@@ -336,6 +341,9 @@ def main():
     (folder/"motion.yaml").write_text(yaml.safe_dump(dict(steps=steps)))
     command = ["ros2", "launch", str(ROVER/"launch/localization_sim_launch.py"),
                "input_mode:=scripted", "script_path:="+str(folder/"motion.yaml")]
+    if args.fault:
+        from localization_faults import INPUT_TOPICS
+        command += ["imu_topic:="+INPUT_TOPICS["imu"], "lidar_topic:="+INPUT_TOPICS["lidar"]]
     result = dict(result="INCOMPLETE", command=command, domain=args.domain, partition=env["GZ_PARTITION"],
                   scenario=args.scenario, scene=args.scene, seed=args.seed,
                   requested_duration_wall_s=sum(s["duration_sec"] for s in steps),
@@ -352,6 +360,14 @@ def main():
     description, entity_ids = [], set()
     rclpy.init()
     node = rclpy.create_node("localization_truth_verification")
+    bag = None
+    if args.record_bag:
+        from localization_bag import SelectiveRecorder
+        bag = SelectiveRecorder(node, folder)
+    faults = None
+    if args.fault:
+        from localization_faults import FaultProbe
+        faults = FaultProbe(node, folder, latest_clock, args.fault)
     native = GzNode()
     def truth_cb(msg):
         p, q = msg.pose.position, msg.pose.orientation
@@ -415,6 +431,8 @@ def main():
             assert bridge is None or bridge.poll() is None, "truth bridge exited"
             assert time.monotonic() < end, "monotonic deadline: "+output()[-2000:]
             rclpy.spin_once(node, timeout_sec=.005)
+            if faults:
+                faults.tick()
             if profiler and time.monotonic() >= profiler.next_sample:
                 started_children = [] if {"estimator", "gazebo"} <= profiler.roles.keys() else STARTED.findall(output())
                 profiler.sample(latest_clock[0], started_children)
@@ -483,6 +501,15 @@ def main():
         started = time.monotonic()
         start_sim = latest_clock[0]
         result["observation_start_sim_ns"] = start_sim
+        if faults:
+            for name, pid in STARTED.findall(output()):
+                path = Path(f"/proc/{pid}/cmdline")
+                cmdline = path.read_bytes() if path.exists() else b""
+                for role in ("rover_point_lio", "rover_body_odometry"):
+                    if ("__node:="+role).encode() in cmdline:
+                        faults.pids[role] = int(pid)
+            assert len(faults.pids) == 2
+            faults.arm()
         duration = sum(s["duration_sec"] for s in steps)
         until(lambda: time.monotonic()-started > duration+1 and
               latest_clock[0]-start_sim >= args.min_sim_duration*1e9, args.timeout)
@@ -506,10 +533,30 @@ def main():
             "unique actual body edge/stamps and exact /odom pose matches; "
             "Jazzy rclpy callback metadata does not expose per-message publisher GID")
         result["observed_functional_run"] = True
+        if bag:
+            bag.snapshot_graph()
+            effective = {}
+            for name in ("/rover_point_lio", "/rover_body_odometry"):
+                client = AsyncParameterClient(node, name)
+                until(client.services_are_ready, 5)
+                future = client.list_parameters([], depth=0)
+                until(future.done, 5)
+                names = future.result().result.names
+                future = client.get_parameters(names)
+                until(future.done, 5)
+                effective[name] = dict(zip(names, [parameter_value_to_python(v) for v in future.result().values]))
+            bag.metadata["effective_parameters"] = effective
     except BaseException as error:
         result["result"] = f"FAIL: {type(error).__name__}: {error}"
         raise
     finally:
+        if faults:
+            # Snapshot while producers still run. Failure assertions must not
+            # prevent the owning launch/bridge cleanup below.
+            try:
+                result["fault_characterization"] = faults.close()
+            except BaseException as error:
+                result["fault_error"] = f"{type(error).__name__}: {error}"
         for child in (process, bridge):
             if child is not None and child.poll() is None:
                 if child is bridge:
@@ -535,6 +582,8 @@ def main():
         result["clock_callbacks_observed"] = clock_seen[0]
         result["clock_records_retained"] = len(capture["clock"])
         result["clock_capture_policy"] = "100 Hz acquisition-time retention, all resets retained" if args.profile_resources else "all received clock callbacks"
+        if bag:
+            result["selective_bag"] = bag.close()
         node.destroy_node()
         rclpy.try_shutdown()
         (folder/"capture.json").write_text(json.dumps(capture))
@@ -548,10 +597,12 @@ def main():
         (folder/"measurements.json").write_text(json.dumps(result, indent=2)+"\n")
     try:
         result["analysis"] = analyze(capture, args.max_interpolation_gap_ms*1e6, args.scenario)
+        assert "fault_error" not in result, result.get("fault_error")
         assert result["launch_exit"] == 0 and result["bridge_exit"] == 0
         assert result["all_children_exited_cleanly"] and not result["surviving_child_pids"] and not result["remaining_temp_files"]
         result["functional_checks"] = "PASS"
-        result["result"] = "CHARACTERIZED_DEGENERATE_SCENE" if args.scene == "featureless" else "PASS_FUNCTIONAL_SCENARIO"
+        result["result"] = ("CHARACTERIZED_INPUT_FAULT" if args.fault else
+                            "CHARACTERIZED_DEGENERATE_SCENE" if args.scene == "featureless" else "PASS_FUNCTIONAL_SCENARIO")
     except BaseException as error:
         result["result"] = f"FAIL: {type(error).__name__}: {error}"
         raise

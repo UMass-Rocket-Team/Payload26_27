@@ -8,7 +8,37 @@ For the next agent's Component G assignment, start with the focused
 [Component G handoff](localization_component_g_handoff.md). It preserves the
 closed F scope and G's remaining review gates; writing it did not start G.
 
-**Latest status — December 7 G2 long / G3 checkpoint:** the lead deferred
+**Latest status — December 7 G5 checkpoint:** the lead said **“continue”** after
+G4. Four bounded stationary live input faults are characterized: dropped IMU,
+delayed LiDAR and individually wrong IMU/LiDAR frames. Original raw sensors and
+wheel feedback remain healthy; on-demand health rejects every fault. Wrong-frame
+inputs nevertheless leave native/canonical output fresh, because no continuous
+input-health/output supervisor is implemented. One accelerated replay achieves
+**3.468 simulated seconds per wall second**, with **18 missing IMU callbacks**
+despite full observer delivery; all **201 clouds / 190 outputs** still arrive.
+This is measured unavailability/loss behavior, not a fault-policy pass or tuning.
+Existing malformed-output/freshness/reset plus startup/replay controls freshly
+pass **31 checks**. Processes clean up and all **85** prior production/config/
+dependency fingerprints remain unchanged. **G5 ready for review; stop before G6
+final report/review.** Read the final validation section and ignored `g5/README.md`.
+G4 work remains uncommitted and preserved; no commit/push/PR/merge is authorized.
+
+**Earlier status — December 7 G4 checkpoint:** after the lead said **“continue”**,
+one short selective rosbag2 recording and fresh current-estimator replay ran
+without Gazebo/live sources during replay. Existing native counters verify all
+**1,771 IMUs / 201 clouds** reached callbacks; independent sensor-field hashes
+match, with no resend/restamp. Replay produced **190 canonical estimates and
+190 exact body TF matches**; replay/live position RMSE is **1.992 mm** over
+170 common samples. **27 focused checks passed**, processes cleaned up, and
+production/dependency files remain unchanged. Recorded IMU gaps reach **270 ms**;
+five cloud stamps within output coverage have no estimate despite callback
+receipt. Full live acquisition, per-sample integration and live throughput
+remain unproven. GDB reads existing counters after drain; no dependency patch
+or old D2 estimator is used. **G4 checkpoint ready for review; stop before G5.**
+Read the final validation section and ignored `g4/README.md`. No algorithm
+changes, mission accuracy/tolerance or Pi acceptance occurred.
+
+**Earlier status — December 7 G2 long / G3 checkpoint:** the lead deferred
 algorithm improvement and authorized continuing G. One long existing-baseline
 run completed **900 simulated seconds / 130.055 m**; G3 offline scoring and
 passive CPU/RSS characterization are recorded, with **22 focused checks passed**.

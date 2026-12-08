@@ -3343,3 +3343,303 @@ test fingerprints and **107** G1 evidence files remain unchanged. Syntax and
 the limitations above. STOP before G4 recording/replay.** Preserve the lead's
 algorithm deferral and the newly measured moving gaps; future fixes, dependency
 instrumentation, mission thresholds and Pi acceptance remain separate decisions.
+
+## December 7 — Component G4 selective rosbag2 and fresh-estimator replay
+
+The lead's **“continue”** authorized G4 after the G3 checkpoint. Algorithm
+improvements remain deferred. This stage adds opt-in test recording/replay and
+focused controls; no production defaults, interfaces, nodes or dependency
+patches changed. G4 began on clean `localization` HEAD `6c749b8` (`Feat more long
+term testing and error reporting`). Runtime is the existing ARM64 Jazzy container
+on the development VM, not Raspberry Pi acceptance.
+
+### Recording and replay boundary
+
+`verify_localization_truth.py --record-bag` opens a selective rosbag2 SQLite
+writer before simulation. Raw subscriptions preserve original CDR bytes, sensor
+headers, cloud fields and point bytes. Topics are IMU, LiDAR, clock, static and
+dynamic TF, canonical/enriched/legacy native outputs, independent wheel odometry,
+truth, both command topics and robot description. The current baseline has no
+converted-cloud topic to record. Bag timestamps are **system receipt time**,
+separate from unchanged acquisition headers. `bag-recording.json` saves actual
+source endpoint/recorder QoS, effective estimator/body parameters, platform and
+package versions, dependency commit, configuration/source snapshots and bag
+hashes. Source snapshots, expanded URDF, actual temporary world, scene/seed and
+motion YAML accompany the capture. Large evidence stays Git-ignored under
+`Rover/artifacts/localization/g4/`.
+
+One rich-scene seed-42 `smoke` capture (stationary/forward/turn/settling) passed
+existing functional checks: **18.25 s** received-clock span and **0.598385 m**
+actual native-truth travel. The bag is **15.878 MiB** and contains:
+
+| Stream | Bag messages |
+| --- | ---: |
+| IMU / LiDAR | 1,771 / 201 |
+| Clock / static TF / dynamic TF | 17,428 / 2 / 504 |
+| Canonical / enriched native / legacy native odometry | 172 / 154 / 154 |
+| Wheel / bridged truth | 885 / 841 |
+| Source requests / gateway commands | 322 / 321 |
+| Robot description | 1 |
+
+Recorder counts equal an independent bag read, and all stored-file hashes match.
+IMU acquisition spans **0.002–18.240 s**, with a **270 ms** maximum recorded gap;
+clouds span **0.002–18.182 s**, with maximum **91 ms** gap. These are bag records,
+not complete native sensor acquisition or proven live estimator receipts. The
+recorder adds load. Different independent subscribers can observe different
+counts; canonical/native recording counts do not prove converter fabrication
+or estimator ingestion. All raw records remain available.
+
+`verify_localization_replay.py` starts the **current normal installed** Point-LIO
+and body converter directly, with saved effective parameters and exact parameter
+read-back. There is no Gazebo, driver, C&C source or bridge in the replay. Only
+original IMU/cloud messages are published, once each, in acquisition-stamp order
+(IMU before cloud ties); original per-topic regressions/duplicates fail before
+sorting. One generated `/clock` advances to original sensor acquisition values
+and holds after the final input. The full recorded clock stream remains saved;
+its original wall receipt schedule is not reproduced. Recorded outputs, commands,
+truth and dynamic TF remain offline. Native TF stays isolated. Necessary static
+sensor chains are selected from the saved URDF and checked against recorded
+transforms, including `base_link -> lidar_stand -> lidar_link`. The fresh body
+converter owns `odom -> camera_init` and canonical `odom -> base_link`.
+
+Replay uses original SensorDataQoS, one input/clock publisher, quarter-speed
+pacing, monotonic deadlines and managed cleanup. No catch-up burst, synthetic
+sensor sample, resend or restamping fills gaps. Bag metadata leaves offered QoS
+empty; the helper uses explicit profiles, with actual source and recorder QoS
+saved alongside the bag. **Do not replay every recorded topic into an active
+estimator namespace.** Use the selective helper in the test README.
+
+### Input proof and output characterization
+
+The old D2 diagnostic binary lacks the current enriched-output baseline and was
+not used. GDB runs the unchanged installed estimator and reads its existing
+`scan_count`, `publish_count`, `last_timestamp_lidar` and `last_timestamp_imu`
+once after drain; no breakpoint, dependency patch or debugger state write is
+introduced. Counters increment at callback entry before rejection checks. The
+pinned source was audited: timestamp rejection is logged, and IMU-counter
+decrements occur only in debug cloud publishing, disabled in both saved/read-back
+parameters. Exact counts, final stamps, no logged rejection, a sole input
+publisher and the independent observer's exact ordered sensor-field identity
+establish **aggregate native callback delivery**. This is not a per-input receipt
+barrier, individual IMU integration proof or live throughput measurement.
+
+The fresh replay took **81.829 wall seconds** to publish the dataset. Results:
+
+- **1,771 IMU / 201 cloud callbacks**, exactly the bag counts; final native input
+  stamps agree with the originals within the native floating-time conversion.
+  Independent observer matches every sensor field and point byte in order.
+- **190 enriched and 190 canonical outputs**, finite normalized poses, expected
+  frames, finite twist/covariance. Every observed canonical output has one exact
+  body TF match, no duplicate body stamp or competing canonical authority.
+- Output spans **0.546–18.181999999 s**. Six clouds precede the first output;
+  five cloud stamps within the output interval have no output:
+  **1.546, 1.637, 1.728, 4.000 and 4.091 s**. Maximum output gap is **364 ms**;
+  final recorded cloud has a native/canonical output (1 ns native conversion
+  allowance). Callback delivery does not imply a pose for every cloud. No
+  missing output was invented, resent or excluded from the coverage report.
+
+One common alignment time is **2.637 s**, using the established single initial
+SE(3) alignment and 20 ms truth interpolation bound; no trajectory fit. The
+first 20 replay outputs precede common live coverage. All 170 remaining replay
+outputs have supported live and native-truth comparison; live has 172 supported
+samples. Measurements are:
+
+| Comparison | Position RMSE | Maximum | Final | Maximum full orientation error |
+| --- | ---: | ---: | ---: | ---: |
+| Replay vs recorded live canonical | 0.001992 m | 0.005173 m | 0.003604 m | 0.001458 rad |
+| Replay vs native truth | 0.010492 m | 0.019620 m | 0.012434 m | 0.002062 rad |
+| Recorded live canonical vs native truth | 0.011060 m | 0.019862 m | 0.014442 m | 0.001346 rad |
+
+This demonstrates similar short-run behavior with quantified differences,
+not bitwise repeatability or approval of a new accuracy/replay tolerance. Live
+startup gating and subscriber delivery differ from fresh replay of all captured
+inputs. Do not attribute differences to a particular estimator algorithm without
+further evidence. Long G3 drift and sparse/featureless limitations remain open.
+
+### Checks, retained failures and next gate
+
+Initial replay `replay-smoke-01` stopped during prelaunch validation because the
+new helper assumed a direct body-to-LiDAR edge. The saved model actually has an
+intermediate stand. No estimator child was started. The correction derives the
+full fixed sensor chain from the saved authoritative URDF and verifies each
+recorded translation/rotation. The failed log is retained; `replay-smoke-02` is
+the single executed replay. Later source refinements add explicit provenance,
+coverage reporting and negative controls; saved-data review verifies those
+assertions without repeating the simulation/replay.
+
+**27 focused pytest checks passed**: existing alignment/scenario controls plus
+G4 original-order/tie handling, invalid/duplicate stamp rejection, missing sensor,
+intermediate mount/invalid movable chain, sensor payload/covariance identity,
+and native receipt gate negative controls (missing/ambiguous counters, lost
+input, timestamp rejection and wrong final stamp). Syntax and `git diff --check`
+pass. No C++ build, broad suite or GUI rerun was needed for these test-only Python
+additions. Record launch/bridge exit **0/0**, all children/temp files clean;
+replay debugger/estimator and converter exit **0/0**, with no surviving children.
+An independent process scan finds no localization/Gazebo/bridge survivors.
+All **85** prior production/config/dependency fingerprints remain unchanged.
+
+Reproduce commands are in `Rover/tests/localization/README.md`. Primary evidence:
+`g4/record-smoke-01/` (bag, metadata, raw capture/model/world/config),
+`g4/replay-smoke-02/` (input identity sequence, native debugger log, parameters,
+canonical/native/TF capture, original measurements), `reviewed-analysis.json`,
+`metrics.csv`, `analyze_record_replay.py`, `focused-tests.txt`, `preservation.json`
+and `post-run-processes.txt`. Original measurements and failed driver log are
+retained; final-source hashes distinguish later test/report refinements.
+
+**G4 checkpoint ready for review; STOP before G5 faults.** Complete live capture,
+per-sample filter integration, live throughput, mission accuracy/resource limits
+and Pi feasibility remain unaccepted. No tuning, dependency adoption, commit,
+push, PR or merge occurred.
+
+## December 7 — Component G5 bounded faults and accelerated-input stress
+
+The lead's next **“continue”** authorized G5 after the G4 checkpoint. The scope
+remains characterization with deferred algorithm improvements. G5 began on
+`localization` HEAD `6c749b8`, preserving all uncommitted G4 work in `g5/before/`
+and `before-sha256.json`. All additions are opt-in test tooling; normal launch,
+sensor/filter/map/controller settings, interfaces and dependency patch stack
+remain unchanged. Runtime is the existing ARM64 development VM/container,
+not a Raspberry Pi or physical-driver acceptance test.
+
+### Existing coverage reused
+
+E2 already records eight zero-command live failure/lifecycle cases: missing IMU
+or LiDAR, IMU/LiDAR bridge exit, estimator/converter exit, pause/resume and clock
+rewind. Missing inputs prevent gated startup; failed streams/outputs become
+unavailable while independent healthy streams continue. The rewind test retains
+the IMU/wheel continuity failure and requires full bringup restart. F's startup
+limitations and G3's later moving gaps remain unresolved. Those simulation
+cases were not repeated merely to duplicate evidence.
+
+The existing body executable malformed-output/freshness/reset tests were freshly
+run with the **normal installed executable explicitly provided**, so they did
+not skip. Together with existing startup and G4 input-identity/receipt controls,
+**31 pytest checks pass in 8.26 s**. This covers both mounts, malformed enriched
+pose/twist/covariance/frame, stale/future/duplicate/regressing stamps, invalid
+configuration, no fabricated republishing, backward-clock latch, startup health
+and strict callback-receipt negative controls. It does not fuzz every malformed
+raw sensor payload or implement recovery/fallback.
+
+### New live input faults
+
+`verify_localization_truth.py --fault ... --scenario stationary` reuses the
+tracked rich-scene/headless/native-truth harness and existing scripted C&C.
+The existing observer forwards original raw sensors into **test-only**
+`/g5/imu` and `/g5/lidar`; standard launch arguments select those private inputs
+for Point-LIO/startup checks. Original `/imu/data`, `/lidar/points`, clock and
+wheel feedback remain independent. No new runtime node or production topic is
+introduced. Every recorded command is **zero**; continued stream availability
+is not authorization for autonomous motion during localization loss.
+
+One fault begins a wall second after normal startup and lasts three wall
+seconds. The four serial cases use fresh domains **215–218**, rich scene and
+seed 42. The test observer records actual fault wall/clock boundaries, raw and
+injected headers/receipts/validity, process states, actions, and 10 Hz passive
+readiness using the **existing** eight-increasing-valid-sample / 0.5 s ROS-age
+and wall-age criteria. These observations are test-only and add no continuous
+mission supervisor. On-demand existing health runs during each fault with a
+1.2 wall-second deadline and returns **1, localization unavailable**.
+
+| Fault | Injection | Raw IMUs / clouds / wheel messages during fault | Stable fault readiness |
+| --- | --- | ---: | --- |
+| `drop_imu` | Drop 295 forwarded IMUs; raw IMU unchanged | 295 / 33 / 147 | 23 observations: input IMU/native/canonical unavailable; healthy raw sensors/wheel ready |
+| `delay_lidar` | Release 23 original clouds at exactly 0.750 s acquisition age; flush 8 remaining originals in order when fault ends | 288 / 31 / 144 | 23 observations: delayed cloud/native/canonical readiness unavailable; raw sensors/IMU/wheel ready |
+| `bad_imu_frame` | Change only frame ID in 285 forwarded copies | 285 / 32 / 143 | 22 observations: invalid input IMU, but native/canonical output remains ready in all 22 |
+| `bad_lidar_frame` | Change only frame ID in 31 forwarded copies | 291 / 31 / 145 | 23 observations: invalid input cloud, but native/canonical output remains ready in all 23 |
+
+Stable observations start 0.75 wall seconds after fault onset. All raw IMU,
+raw cloud and wheel streams are ready in every such observation. Both estimator
+and converter remain alive. Actual fault spans are **2.853–2.957 simulated
+seconds** / approximately **3 wall seconds**, not assumed equal. Delayed
+originals are never restamped/resynthesized; the end flush is an intentional
+backlog burst recorded separately. These are input-fault actions, not a claim
+of complete native live callback ingestion or normal replay pacing.
+
+**Unavailable freshness is distinct from no messages.** During the whole delay
+window 24 enriched estimates and one canonical estimate are observed; the latter
+occurs before the stable interval. Their existence does not make the delayed
+stream current. The 23 stable observations have zero native/canonical readiness.
+The drop window has no native/canonical messages. Readiness and valid output
+resume after fault removal in every case, with **43–50** post-fault canonical-ready
+observations. This is observed behavior, not an approved automatic recovery or
+permission to keep driving. The fault tool changes future result labels to
+`CHARACTERIZED_INPUT_FAULT`; retained original runtime results used the inherited
+functional-scenario label for truth/authority/cleanup assertions only.
+
+**Wrong-frame inputs expose a remaining health boundary.** The existing sensor
+validator rejects the injected frame, and each on-demand health command fails.
+Point-LIO nevertheless continues processing the finite values and the body
+converter continues publishing fresh valid-structure odometry/TF. The converter
+validates enriched output semantics, not upstream raw input health, and startup
+checking is one-shot. Fresh estimates therefore do not establish valid input
+frames or overall localization readiness. No continuous supervisor, output gate,
+command stop, fallback or restart policy was added. In the short wrong-LiDAR
+health command, sensor-frame rejection is explicit and TF discovery is also
+pending at timeout; the passive observer and full-run TF audit retain their
+separate evidence. No single health-check exit is treated as a complete cause
+or estimator-accuracy diagnosis.
+
+### Bounded accelerated replay
+
+G4's strict default replay behavior remains: exact delivery/final-cloud drain
+are required. An explicit **`--characterize-overload`** mode permits requested
+speed >1 up to 10, removes the normal 3 ms clock-delivery allowance and reports
+shortfalls/output gaps rather than asserting complete delivery. Sensor payloads,
+stamps/order, SensorDataQoS, one clock, isolated native TF and selective inputs
+are preserved. There is no resend/restamping, Gazebo, driver or command source.
+The same unchanged normal estimator binary runs under the existing one-time
+GDB counter read after a two-wall-second drain.
+
+One run in domain **219** requests 10x on the original G4 bag. Actual publication
+of **18.238 acquisition seconds** takes **5.259452 wall seconds**: **3.467661x**,
+not 10x. Results are:
+
+- Observer: exact ordered fields/point bytes for **1,771 IMUs / 201 clouds**.
+- Native callback counters: **1,753 IMUs / 201 clouds**. **18 IMUs are missing
+  at the estimator callback boundary**, despite complete observer delivery.
+  There is no logged timestamp rejection. Aggregate counters do not identify
+  which IMUs were lost or prove each accepted IMU's filter integration.
+- Output: **190 enriched / 190 canonical estimates**, **190 exact body TF
+  matches**, final recorded cloud drained. The same six pre-first-output clouds
+  and five later output omissions from the G4 bag remain explicitly counted.
+  Similar output coverage does not erase the 18-callback loss.
+- Canonical receipt age against the **latest published replay clock** is
+  **0.005–0.110 s**; none exceeds the inherited half-second health age bound.
+  This is not the converter's internal clock receipt or isolated processing
+  latency, and says nothing about periods without output. Apparently fresh
+  output and complete observer receipt do not prove complete ingestion.
+- Estimator CPU averaged **48.485% of one logical core**, including drain;
+  process RSS after drain is **164.586 MiB**. This short VM stress does not
+  establish hardware saturation, a capacity limit, a specific CPU/DDS/scheduling
+  loss cause, map size or Pi feasibility. Debugger/observer overhead is present.
+
+The run is **`CHARACTERIZED_OVERLOAD`**, not a complete-replay pass. Its missing
+callbacks are retained as a measured negative outcome. No more aggressive sweep
+or timing root-cause investigation was started.
+
+### Evidence, preservation and next gate
+
+All four live runs pass their targeted injection, source-independence, expected
+on-demand unavailability, finite pose/TF authority and cleanup assertions. That
+is characterization, not a claim that production output is suppressed for every
+bad sensor input. All live launch/bridge exits are **0/0**, no launched children
+or temporary world/controller files survive. Stress debugger/estimator and body
+converter exit **0/0**; independent process scan is empty. All **85** prior
+production/config/dependency fingerprints remain unchanged. Python syntax and
+`git diff --check` pass. No C++/dependency code changed, so no rebuild/broad suite
+was repeated during G5; G6's final verification/report remains a separate stage.
+
+Evidence under `Rover/artifacts/localization/g5/`: four live run directories
+with full captures/model/world/logs, fault journals/readiness/actions/health logs;
+`overload-replay/` with original input identity, runtime source snapshots,
+parameters, native counter log, output/TF capture and measurements;
+`focused-existing-tests.txt`; independently generated `summary.json`,
+`live-faults.csv`, `analyze_faults.py`, `scored-input-sha256.json`;
+starting/executed/final source fingerprints and `post-run-processes.txt`.
+Commands and test-only semantics are in the tracked localization test README.
+
+**G5 checkpoint ready for review; STOP before G6 final reporting/acceptance.**
+Wrong-frame output gating, complete ingestion under stress, timing, calibrated
+accuracy/covariance, mission thresholds, physical stale encoders, automatic
+fallback/recovery and Pi feasibility remain unaccepted. No algorithm tuning,
+dependency adoption, commit, push, PR or merge occurred.
