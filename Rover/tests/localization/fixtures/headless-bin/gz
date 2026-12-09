@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""Test-only shim for the existing launch's Gazebo server/GUI process contract."""
+import json
+import os
+from pathlib import Path
+import signal
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from localization_scenarios import write_scene
+
+args = sys.argv[1:]
+if args[:2] == ["sim", "-s"]:
+    run_root = Path(os.environ["G2_RUN_ROOT"]).resolve()
+    worlds = [Path(a) for a in args if a.endswith("/rover_flat.sdf")]
+    if len(worlds) != 1:
+        raise SystemExit("expected exactly one launch-owned sensor world")
+    write_scene(worlds[0], run_root=run_root, scene=os.environ["G2_SCENE"])
+    args += ["--headless-rendering", "--seed", os.environ["G2_SEED"]]
+    (run_root/"server-command.json").write_text(json.dumps([os.environ["G2_REAL_GZ"], *args], indent=2)+"\n")
+elif args[:2] == ["sim", "-g"]:
+    # Preserve launch's GUI-child lifecycle without opening a window, as in F/G1.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+    signal.pause()
+    sys.exit(0)
+os.execv(os.environ["G2_REAL_GZ"], [os.environ["G2_REAL_GZ"], *args])

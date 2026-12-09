@@ -37,6 +37,19 @@ the workspace, run `ros2 launch ./launch/cnc_sim_launch.py` from `Rover/` for
 keyboard driving, or add `input_mode:=scripted`. This separate launch activates
 the existing drivetrain; the view-only command above remains unchanged.
 
+Localization has a separate startup command, retaining the 100 Hz IMU:
+
+```bash
+ros2 launch Rover/launch/localization_sim_launch.py
+```
+
+Run it from the repository root after building and sourcing the workspace. It
+starts keyboard C&C after sensors, mounting TF and canonical body odometry are ready.
+See [localization startup and limitations](Rover/config/localization/README.md).
+Localization publishes full 3D `/odom` and owns `odom -> base_link`; independent
+wheel odometry remains available. Final accuracy acceptance is pending, and the
+default flat world has limited translation observability.
+
 ## Building
 
 ```bash

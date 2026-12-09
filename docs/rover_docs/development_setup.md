@@ -96,6 +96,10 @@ dependency updates or troubleshooting, not routine startup.
   before resolving dependencies. It needs network access and is intentionally
   not part of startup. External repositories belong in `Rover/rover.repos` and
   can be imported after `mkdir -p src/external`, using `vcs import src/external < rover.repos`.
+  Point-LIO also requires the reviewed patch stack before building; follow the
+  [localization dependency instructions](../../Rover/config/localization/README.md).
+  Restrict colcon discovery with `--base-paths src` when local forensic overlays
+  exist under `Rover/artifacts/`.
 - **ROS networking:** default domain is `42`, with localhost discovery. For
   intentional LAN testing, set `ROS_DOMAIN_ID` and
   `ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET` on the host before starting VS Code and

@@ -1,0 +1,51 @@
+Subject: Fix rover sensor ingestion in Point-LIO
+
+Upstream-base: a8e2d0d5090af97ead8dd4fac3d37cf3dbb33ff7
+
+Request the standard sensor QoS for the IMU subscription. Size the
+per-scan vectors before indexing them. Reject nonfinite XYZ in the
+Unitree parser before the points enter voxel filtering.
+
+diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
+--- a/src/laserMapping.cpp
++++ b/src/laserMapping.cpp
+@@ -780,7 +780,7 @@
+     // } else {
+     sub_pcl = nh->create_subscription<sensor_msgs::msg::PointCloud2>(lid_topic, rclcpp::SensorDataQoS(), standard_pcl_cbk);
+     // }
+-    auto sub_imu = nh->create_subscription<sensor_msgs::msg::Imu>(imu_topic, 200000, imu_cbk);
++    auto sub_imu = nh->create_subscription<sensor_msgs::msg::Imu>(imu_topic, rclcpp::SensorDataQoS(), imu_cbk);
+ 
+     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes;
+     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes_body;
+@@ -933,8 +933,8 @@
+             t2 = omp_get_wtime();
+ 
+             /*** iterated state estimation ***/
+-            crossmat_list.reserve(feats_down_size);
+-            pbody_list.reserve(feats_down_size);
++            crossmat_list.resize(feats_down_size);
++            pbody_list.resize(feats_down_size);
+             // pbody_ext_list.reserve(feats_down_size);
+ 
+             for (size_t i = 0; i < feats_down_body->size(); i++) {
+diff --git a/src/preprocess.cpp b/src/preprocess.cpp
+--- a/src/preprocess.cpp
++++ b/src/preprocess.cpp
+@@ -1,4 +1,6 @@
+ #include "preprocess.h"
++
++#include <pcl/common/point_tests.h>
+ 
+ #define RETURN0     0x00
+ #define RETURN0AND1 0x10
+@@ -287,7 +289,8 @@
+ 
+       added_pt.curvature = pl_orig.points[i].time * time_unit_scale; 
+ 
+-      if (added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z > (blind * blind))
++      if (pcl::isXYZFinite(added_pt) &&
++          added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z > (blind * blind))
+       {
+         pl_surf.points.push_back(added_pt);
+       }
