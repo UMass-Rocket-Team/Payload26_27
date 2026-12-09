@@ -1,0 +1,40 @@
+# Shared sensor/estimator baseline for the pinned, patched Point-LIO fork.
+# D1 validation settings, not accepted hardware calibration or D2 tuning.
+# Supply model-derived extrinsics through launch/localization/calibration.py;
+# this file alone is deliberately not a complete bringup configuration.
+/**:
+  ros__parameters:
+    use_sim_time: false  # Simulation override below; physical setup is deferred.
+    use_imu_as_input: true
+    common:
+      lid_topic: /lidar/points
+      imu_topic: /imu/data
+      con_frame: false
+      cut_frame: false
+    preprocess:
+      lidar_type: 5  # Unitree parser, with the reviewed finite-point correction.
+      timestamp_unit: 0  # seconds; native hardware point offsets are preserved.
+      blind: 0.5  # Retained C diagnostic near-field rejection, meters.
+    mapping:
+      imu_en: true
+      start_in_aggressive_motion: false
+      extrinsic_est_en: false
+      acc_norm: 9.81  # m/s² input: internal 9.81/acc_norm gain is exactly one.
+      # Lead-approved provisional D1 values; unrelated to ROS IMU covariance.
+      gyr_cov_input: 0.01
+      acc_cov_input: 0.1
+      b_gyr_cov: 0.0001
+      b_acc_cov: 0.0001
+      lidar_meas_cov: 0.01
+      plane_thr: 0.1
+      match_s: 81.0
+      gravity_align: true
+    odometry:
+      publish_odometry_without_downsample: false
+    publish:
+      path_en: false
+      scan_publish_en: false
+      scan_bodyframe_pub_en: false
+    runtime_pos_log_enable: false
+    pcd_save:
+      pcd_save_en: false

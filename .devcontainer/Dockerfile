@@ -20,6 +20,12 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     && dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\n' \
        | sort > /usr/local/share/rover/dependencies.tsv \
     && rm -rf /var/lib/apt/lists/*
+# Point-LIO system dependencies, including requirements omitted upstream.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    ros-jazzy-pcl-ros ros-jazzy-pcl-conversions libeigen3-dev python3-dev python3-numpy \
+    && dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\n' \
+       | sort > /usr/local/share/rover/dependencies.tsv \
+    && rm -rf /var/lib/apt/lists/*
 # Noble may already own UID 1000 as 'ubuntu'; reuse it rather than collide.
 RUN if getent passwd 1000 > /dev/null; then \
       old_user=$(getent passwd 1000 | cut -d: -f1); \

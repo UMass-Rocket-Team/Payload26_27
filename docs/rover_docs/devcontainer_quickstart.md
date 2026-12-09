@@ -51,6 +51,26 @@ all processes it launched; then run the same command again to start fresh.
 This command has no arguments. Each run reads the current model and controller
 configuration files. Controller activation and movement are separate steps.
 
+## Simulated IMU
+
+The IMU is disabled by default so the existing view-only startup stays unchanged.
+To start the simulated IMU alongside the rover:
+
+```bash
+ros2 launch Rover/launch/simulation/view_rover_launch.py imu_enabled:=true
+```
+
+It publishes `sensor_msgs/msg/Imu` on `/imu/data` at 100 Hz with frame
+`imu_link`. The provisional mount is at the `base_link` origin, with zero
+orientation and zero measurement noise. These simulation defaults are in
+`Rover/config/sensors/imu.yaml`; the sensor is raw data only and does not fuse
+or replace the drivetrain's odometry. Startup waits for a valid IMU message
+with a matching simulation timestamp. The sensor is simulated by Gazebo's IMU
+system, and the bridge converts its native message to ROS.
+Gazebo may log that `gz_ros2_control` skipped the IMU because it is not declared
+as a ros2_control hardware interface; this milestone deliberately publishes the
+raw Gazebo sensor directly through `ros_gz_bridge` instead.
+
 ## Gazebo graphics check or RViz
 
 ```bash

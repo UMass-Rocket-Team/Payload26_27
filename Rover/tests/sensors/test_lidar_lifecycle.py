@@ -83,7 +83,7 @@ def test_launch_lifecycle(tmp_path, scenario):
                     time.sleep(.1)
             # Each launch owns a private temporary root, so this also checks
             # cleanup without depending on Gazebo's rewritten process title.
-            worlds = list(tmp_path.glob("rover-lidar-*/rover_flat.sdf"))
+            worlds = list(tmp_path.glob("rover-sensors-*/rover_flat.sdf"))
             if not disabled:
                 assert worlds, "Enabled Gazebo must use a temporary sensor world"
             if scenario == "bridge-exit":

@@ -1,3 +1,7 @@
-repositories: {}
-# External packages (Point-LIO, Unitree LiDAR driver, etc.) get added here later.
-# Import them with:  vcs import src/external < rover.repos
+repositories:
+  point_lio:
+    type: git
+    url: https://github.com/dfloreaa/point_lio_ros2.git
+    version: a8e2d0d5090af97ead8dd4fac3d37cf3dbb33ff7
+# From Rover/: vcs import src/external < rover.repos
+# Then: bash scripts/localization/apply_point_lio_patches.sh

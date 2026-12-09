@@ -31,7 +31,8 @@ packages=$(ros2 pkg list)
 for package in desktop ros_gz ros_gz_bridge ros_gz_sim ros2_control ros2_controllers \
     controller_manager diff_drive_controller gz_ros2_control robot_localization \
     xacro robot_state_publisher joint_state_publisher teleop_twist_keyboard \
-    rviz2 tf2 tf2_ros tf2_tools demo_nodes_cpp navigation2 nav2_bringup rosbag2_storage_mcap; do
+    rviz2 tf2 tf2_ros tf2_tools demo_nodes_cpp navigation2 nav2_bringup rosbag2_storage_mcap \
+    pcl_ros pcl_conversions; do
     check "ROS package $package" grep -Fxq "$package" <<< "$packages"
 done
 check 'non-root development user' test "$(id -u)" -ne 0

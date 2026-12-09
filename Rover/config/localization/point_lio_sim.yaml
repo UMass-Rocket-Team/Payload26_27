@@ -1,0 +1,20 @@
+# Apply after point_lio.yaml, then apply the model-derived extrinsic parameters.
+# Reproduces Component C's simulation baseline; map/filter tuning belongs to D2.
+/**:
+  ros__parameters:
+    use_sim_time: true
+    common:
+      time_lag_imu_to_lidar: 0.0  # Subtracted from incoming IMU acquisition time.
+    preprocess:
+      scan_line: 11
+    mapping:
+      imu_time_inte: 0.01  # Stock 100 Hz IMU; adapt with sensor configuration.
+      gravity: [0.0, 0.0, -9.8]
+      gravity_init: [0.0, 0.0, -9.8]
+      satu_acc: 30.0  # Diagnostic limits; input-mode propagation bypasses mask.
+      satu_gyro: 35.0
+      det_range: 20.0
+    cube_side_length: 200.0
+    filter_size_surf: 0.5
+    filter_size_map: 0.5
+    point_filter_num: 2
