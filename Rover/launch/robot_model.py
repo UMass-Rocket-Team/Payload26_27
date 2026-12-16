@@ -1,7 +1,9 @@
 """Shared authoritative sensor configuration and rover model expansion."""
 import math
 from pathlib import Path
+from xml.etree import ElementTree as ET
 
+import numpy as np
 import xacro
 import yaml
 
@@ -94,3 +96,73 @@ def robot_description(imu_config, lidar_config):
     mappings = {**lidar_mount_mappings(lidar_config, "true"),
                 **imu_sensor_mappings(imu_config, "true")}
     return xacro.process_file(str(rover/"models/test_diff_drive_xacro.urdf"), mappings=mappings).toxml()
+
+
+def nominal_spawn_height(robot_description, drop_m=0.0025):
+    """Place nominal, zero-angle collision geometry just above a flat floor.
+
+    This is a launch placement calculation, not a runtime ground estimator.
+    Continuous joints use angle zero; fixed joints retain their model origins.
+    Refuse unsupported shapes/joints instead of silently spawning through ground.
+    """
+    if not math.isfinite(drop_m) or drop_m < 0:
+        raise ValueError("Spawn drop must be finite and nonnegative")
+    robot = ET.fromstring(robot_description)
+
+    def origin(element):
+        node = element.find("origin")
+        xyz = np.array(list(map(float, node.get("xyz", "0 0 0").split())) if node is not None else [0., 0., 0.])
+        rpy = list(map(float, node.get("rpy", "0 0 0").split())) if node is not None else [0., 0., 0.]
+        if xyz.shape != (3,) or len(rpy) != 3 or not np.isfinite([*xyz, *rpy]).all():
+            raise ValueError("Invalid model origin")
+        roll, pitch, yaw = rpy
+        cr, sr, cp, sp, cy, sy = (math.cos(roll), math.sin(roll), math.cos(pitch),
+                                 math.sin(pitch), math.cos(yaw), math.sin(yaw))
+        result = np.eye(4)
+        result[:3, :3] = [[cy*cp, cy*sp*sr-sy*cr, cy*sp*cr+sy*sr],
+                         [sy*cp, sy*sp*sr+cy*cr, sy*sp*cr-cy*sr], [-sp, cp*sr, cp*cr]]
+        result[:3, 3] = xyz
+        return result
+
+    transforms = {"base_link": np.eye(4)}
+    pending = list(robot.findall("joint"))
+    while pending:
+        progressed = []
+        for joint in pending:
+            parent, child = joint.find("parent").get("link"), joint.find("child").get("link")
+            if parent not in transforms:
+                continue
+            if joint.get("type") not in ("fixed", "continuous") or child in transforms:
+                raise ValueError("Unsupported or ambiguous nominal joint geometry")
+            transforms[child] = transforms[parent] @ origin(joint)
+            progressed.append(joint)
+        if not progressed:
+            raise ValueError("Model links must connect to base_link")
+        pending = [joint for joint in pending if joint not in progressed]
+
+    lowest = math.inf
+    for link in robot.findall("link"):
+        for collision in link.findall("collision"):
+            transform = transforms[link.get("name")] @ origin(collision)
+            shape, = list(collision.find("geometry"))
+            axis_z = transform[2, :3]
+            if shape.tag == "box":
+                dimensions = list(map(float, shape.get("size").split()))
+                if len(dimensions) != 3:
+                    raise ValueError("Invalid box size")
+                extent = np.abs(axis_z) @ np.array(dimensions) / 2
+            elif shape.tag == "cylinder":
+                radius, length = float(shape.get("radius")), float(shape.get("length"))
+                dimensions = [radius, length]
+                extent = radius*np.linalg.norm(axis_z[:2]) + length*abs(axis_z[2])/2
+            elif shape.tag == "sphere":
+                dimensions = [float(shape.get("radius"))]
+                extent = dimensions[0]
+            else:
+                raise ValueError(f"Unsupported collision shape: {shape.tag}")
+            if not np.isfinite(dimensions).all() or min(dimensions) <= 0:
+                raise ValueError("Collision dimensions must be finite and positive")
+            lowest = min(lowest, transform[2, 3]-extent)
+    if not math.isfinite(lowest):
+        raise ValueError("Model requires collision geometry for floor placement")
+    return float(-lowest+drop_m)

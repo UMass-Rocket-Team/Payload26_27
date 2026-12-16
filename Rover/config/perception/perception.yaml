@@ -1,0 +1,14 @@
+rover_perception:
+  ros__parameters:
+    sensor_frame: lidar_link
+    body_frame: base_link
+    # range_min_m is supplied by launch from the authoritative sensor config.
+    range_max_m: 10.0
+    self_padding_m: 0.001
+    # Bounded measurement-time TF wait across all links, seconds of wall time.
+    tf_timeout_sec: 0.05
+    # Input admissibility only; Component E's continuous health is deferred.
+    max_scan_age_sec: 0.3
+    future_tolerance_sec: 0.05
+    publish_filtered: false
+    publish_stats: false

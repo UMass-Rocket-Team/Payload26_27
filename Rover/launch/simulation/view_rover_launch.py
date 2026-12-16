@@ -204,7 +204,7 @@ def launch_rover(context):
         name="spawn_rover",
         arguments=[
             "-world", "rover_flat", "-topic", "/robot_description",
-            "-name", "tracked_rover", "-z", "0.030",
+            "-name", "tracked_rover", "-z", str(_model.nominal_spawn_height(description)),
         ],
         output="screen",
     )

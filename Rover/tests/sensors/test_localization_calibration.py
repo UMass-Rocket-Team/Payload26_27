@@ -33,7 +33,7 @@ def expand_model(**overrides):
 def test_stock_model_includes_stand_and_sensor_center():
     params = calibration.point_lio_extrinsic_parameters(expand_model())
     assert params["mapping.extrinsic_est_en"] is False
-    assert params["mapping.extrinsic_T"] == pytest.approx([0.075, 0, 0.0575])
+    assert params["mapping.extrinsic_T"] == pytest.approx([0.075, 0, 0.0825])
     assert params["mapping.extrinsic_R"] == pytest.approx([1, 0, 0, 0, 1, 0, 0, 0, 1])
 
 
@@ -42,7 +42,7 @@ def test_rotated_mounts_express_lidar_basis_and_origin_in_imu_frame():
                                imu_mount_z_m=0.030, imu_mount_yaw_rad=pi / 2,
                                lidar_mount_pitch_rad=pi / 2)
     params = calibration.point_lio_extrinsic_parameters(description)
-    assert params["mapping.extrinsic_T"] == pytest.approx([0.020, -0.065, 0.0275])
+    assert params["mapping.extrinsic_T"] == pytest.approx([0.020, -0.065, 0.0525])
     # LiDAR +X points along IMU -Z, +Y along +X, and +Z along -Y.
     assert params["mapping.extrinsic_R"] == pytest.approx([0, 1, 0, 0, 0, -1, -1, 0, 0])
 

@@ -41,11 +41,12 @@ def test_fixed_transform_and_collision_clearance():
     assert sensor_joint.find('parent').attrib['link'] == 'lidar_stand'
     stand_xyz = [float(v) for v in stand_joint.find('origin').attrib['xyz'].split()]
     sensor_xyz = [float(v) for v in sensor_joint.find('origin').attrib['xyz'].split()]
-    assert [a+b for a,b in zip(stand_xyz,sensor_xyz)] == pytest.approx([.075,0,.0575])
-    assert stand_xyz[2] - .030/2 == pytest.approx(.035/2)
-    assert stand_xyz[2] + .030/2 == pytest.approx(.0575 - .020/2)
-    assert .075 + .015 < .200/2
-    assert .015 < .070/2
+    assert [a+b for a,b in zip(stand_xyz,sensor_xyz)] == pytest.approx([.075,0,.0825])
+    body = [float(v) for v in robot.find("link[@name='chassis']/collision/geometry/box").get('size').split()]
+    assert stand_xyz[2] - .030/2 == pytest.approx(body[2]/2)
+    assert stand_xyz[2] + .030/2 == pytest.approx(.0825 - .020/2)
+    assert .075 + .015 < body[0]/2
+    assert .015 < body[1]/2
     for link in ['lidar_stand', 'lidar_link']:
         node = robot.find(f"link[@name='{link}']")
         assert node.find('visual/geometry/cylinder').attrib == node.find('collision/geometry/cylinder').attrib

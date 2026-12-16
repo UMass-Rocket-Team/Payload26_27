@@ -332,6 +332,11 @@ Possible lightweight baseline: local LiDAR-inertial odometry and **bounded local
 
 Phases are **logical**, not strict staffing assignments or promises about schedule. Hardware/telemetry work may run in parallel, but is not necessary for initial simulated movement.
 
+The December 16 terrain-perception scope, complete design handoff, component
+review gates and current implementation record are maintained in
+[terrain_perception_handoff.md](terrain_perception_handoff.md). That milestone
+covers perception and a local costmap; autonomous navigation remains separate.
+
 ### Suggested first work allocation (3–4 developers)
 
 - **Command interface**: keyboard + script, TwistStamped publisher, validation/tests.
