@@ -47,17 +47,23 @@ def main():
     parser.add_argument('--domain',type=int,default=214)
     parser.add_argument('--scenario',choices=['smoke','maneuvers','stationary','approach'],default='smoke')
     parser.add_argument('--check-classification',action='store_true')
+    parser.add_argument('--with-costmap',action='store_true',help='D: opt-in rolling map and offline map audit')
+    parser.add_argument('--check-health',action='store_true',help='E: record the complete diagnostics stream and require healthy observations')
     parser.add_argument('--nearfield-phase-deg',type=float,help='C-only known-block placement phase; use stationary scenario')
     parser.add_argument('--changed-mount',action='store_true')
     parser.add_argument('--check-ground',action='store_true',help='B: offline native scene-pose audit, no ROS truth input')
     parser.add_argument('--trace-timing',action='store_true',help='Test-only joint/TF/scan receipt trace')
     parser.add_argument('--rsp-publish-hz',type=float,help='Test-only runtime wheel-TF rate override')
+    parser.add_argument('--world',type=Path,help='F controlled world; bypass legacy landmark injection')
+    parser.add_argument('--sim-clock-script',action='store_true',help='Time experiment commands with simulation time')
     args=parser.parse_args()
     if args.nearfield_phase_deg is not None:
         assert args.scenario=='stationary'
         args.check_classification=True; args.check_ground=True
     if args.scenario=='approach':
         args.check_classification=True; args.check_ground=True
+    if args.with_costmap:args.check_classification=True
+    if args.check_health:assert args.with_costmap,'Health contract requires the integrated costmap'
     assert 0<=args.domain<=232
     folder=args.output.resolve(); folder.mkdir(parents=True,exist_ok=False)
     for name in ['tmp','raw','filtered']: (folder/name).mkdir()
@@ -79,25 +85,43 @@ def main():
     if args.nearfield_phase_deg is not None:
         env['PERCEPTION_NEARFIELD_PHASE_DEG']=str(args.nearfield_phase_deg)
     if args.scenario=='approach': env['PERCEPTION_APPROACH_ROCK']='1'
+    if args.world:
+        assert args.scenario!='approach' and args.nearfield_phase_deg is None
+        env['PERCEPTION_CONTROLLED_WORLD']='1'
     for key in ['DISPLAY','WAYLAND_DISPLAY']: env.pop(key,None)
     os.environ.update({k:env[k] for k in ['ROS_DOMAIN_ID','ROS_AUTOMATIC_DISCOVERY_RANGE','GZ_PARTITION']})
     prefix=(['--launch-prefix','python3 '+shlex.quote(str(ROVER/'tests/perception/sim_clock_command_source.py')),
-             '--launch-prefix-filter','command_source'] if args.scenario=='approach' else [])
-    command=['ros2','launch',*prefix,str(ROVER/'launch/perception/preprocessing_sim.launch.py'),
+             '--launch-prefix-filter','command_source'] if args.scenario=='approach' or args.sim_clock_script else [])
+    sim_launch='terrain_sim.launch.py' if args.with_costmap else 'preprocessing_sim.launch.py'
+    command=['ros2','launch',*prefix,str(ROVER/'launch/perception'/sim_launch),
              'input_mode:=scripted','script_path:='+str(script),'lidar_config:='+str(lidar_path),
              'publish_filtered:=true','publish_stats:=true']
     if args.check_classification: command+=['publish_categories:=true']
+    if args.world:command+=['world:='+str(args.world.resolve())]
     result=dict(result='INCOMPLETE',command=command,scenario=args.scenario,changed_mount=args.changed_mount,
                 domain=args.domain,partition=env['GZ_PARTITION'])
     rclpy.init(); node=rclpy.create_node('preprocessing_sim_verifier')
     raw,filtered,scans,odom,transforms,commands={},{},{},{},{},[]
     trace=[]
+    health=[]
+    if args.check_health:
+        def health_cb(message):
+            for s in message.status:
+                if s.name.startswith('perception/'):
+                    health.append(dict(receipt_monotonic_ns=time.monotonic_ns(),stamp_ns=stamp(message),
+                        name=s.name,level=int.from_bytes(s.level),reason=s.message,
+                        values={v.key:v.value for v in s.values}))
+        node.create_subscription(DiagnosticArray,'/diagnostics',health_cb,10)
     rsp_client=AsyncParameterClient(node,'robot_state_publisher')
     rsp_read=None; rsp_set=None; rsp_after=None
     ground_audit=None
     if args.check_ground:
         from ground_sim_audit import GroundAudit
         ground_audit=GroundAudit(folder,lidar_path)
+    map_audit=None
+    if args.with_costmap:
+        from costmap_sim_audit import CostmapAudit
+        map_audit=CostmapAudit(node,folder)
 
     def cloud_cb(message,store,subdir):
         ns=stamp(message)
@@ -160,7 +184,7 @@ def main():
                 result['rsp_test_publish_hz']=rsp_after.result().values[0].double_value
             text=(folder/'launch.log').read_text()
             if active is None and 'Active source: scripted' in text: active=time.monotonic()
-            if args.scenario=='approach':
+            if args.scenario=='approach' or args.sim_clock_script:
                 if approach_finished is None and 'Approach simulation-time script complete' in text:
                     approach_finished=time.monotonic()
                 if approach_finished is not None and time.monotonic()-approach_finished>2: break
@@ -258,6 +282,16 @@ def main():
             if args.scenario=='approach':
                 from approach_sim_audit import score_approach
                 result['approach']=score_approach(folder,lidar_path,raw,scans,categories,ground_audit.rows,commands)
+        if map_audit:
+            result['costmap']=map_audit.score(lidar_path,categories['obstacle'],transforms)
+        if args.check_health:
+            result['health']={}
+            for name in ['perception/pipeline','perception/costmap']:
+                messages=[s for s in health if s['name']==name]
+                counts=Counter(s['values']['state'] for s in messages)
+                result['health'][name]=dict(messages=len(messages),state_counts=dict(counts),
+                    reason_counts=dict(Counter(s['reason'] for s in messages)))
+                assert counts['HEALTHY']>=2,'Fewer than two live HEALTHY reports for '+name
         result['result']='PASS_APPROACH_RECORDING' if args.scenario=='approach' else 'PASS_A_FUNCTIONAL_INTEGRATION'
     except BaseException as error:
         result['result']=f'FAIL: {type(error).__name__}: {error}'
@@ -282,11 +316,17 @@ def main():
             result['result']='FAIL_A_SHUTDOWN'
         result['limitations']='Debug enabled; optional known-block results characterize coverage only. No estimator-accuracy, continuous health, stopping-policy, real-hardware or Pi acceptance.'
         (folder/'scan-results.json').write_text(json.dumps(scans,indent=2)+'\n')
+        (folder/'body-transforms.json').write_text(json.dumps([
+            [ns,t.transform.translation.x,t.transform.translation.y,t.transform.translation.z,
+             t.transform.rotation.x,t.transform.rotation.y,t.transform.rotation.z,t.transform.rotation.w]
+            for ns,t in sorted(transforms.items())])+'\n')
         (folder/'motion-commands.json').write_text(json.dumps([
             dict(stamp_ns=stamp(m),linear_mps=m.twist.linear.x,angular_radps=m.twist.angular.z)
             for m in commands],indent=2)+'\n')
         if args.trace_timing: (folder/'receipt-trace.json').write_text(json.dumps(trace)+'\n')
         if ground_audit: ground_audit.save()
+        if map_audit:map_audit.save()
+        if args.check_health:(folder/'health-diagnostics.json').write_text(json.dumps(health,indent=2)+'\n')
         (folder/'measurements.json').write_text(json.dumps(result,indent=2)+'\n')
         node.destroy_node(); rclpy.shutdown()
         print(json.dumps(result,indent=2))

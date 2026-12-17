@@ -141,7 +141,10 @@ def launch_rover(context):
             raise ValueError("Expected one Gazebo controller parameter file in the model")
         parameters[0].text = str(target)
         description = ET.tostring(robot, encoding="unicode")
-    world = rover_dir / "worlds/rover_flat.sdf"
+    world = Path(LaunchConfiguration("world").perform(context)).expanduser().resolve()
+    scene_worlds = ET.parse(world).getroot().findall("world")
+    if len(scene_worlds) != 1 or scene_worlds[0].get("name") != "rover_flat":
+        raise ValueError("World must retain rover_flat for the existing spawn/sensor contract")
     temporary_world = None
     renderer = os.environ.get("GZ_RENDER_ENGINE", "ogre")
     render_args = ["--render-engine", renderer]
@@ -326,6 +329,8 @@ def launch_rover(context):
 def generate_launch_description():
     rover_dir = Path(__file__).resolve().parents[2]
     return LaunchDescription([
+        DeclareLaunchArgument("world", default_value=str(rover_dir / "worlds/rover_flat.sdf"),
+                              description="Additive scene override; world name must remain rover_flat."),
         DeclareLaunchArgument(
             "localization_odometry", default_value="false", choices=["true", "false"],
             description="Localization owns canonical TF; keep independent wheel_odom messages without wheel TF.",

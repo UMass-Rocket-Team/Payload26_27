@@ -200,7 +200,8 @@ def test_model_tf_filtering_faults_and_recovery(tmp_path, changed_mount):
 
 
 @pytest.mark.parametrize('bad',['missing_geometry','bad_range','missing_ground','wrong_ground_frame','bad_ground',
-                               'bad_support','bad_radius','bad_thresholds'])
+                               'bad_support','bad_radius','bad_thresholds','bad_health_order','bad_health_nan',
+                               'bad_health_age'])
 def test_invalid_configuration_fails_startup(tmp_path,bad):
     text=model.robot_description(ROVER/'config/sensors/imu.yaml',ROVER/'config/sensors/lidar.yaml')
     config={**geometry.geometry_parameters(text), **ground.ground_parameters(text)}
@@ -212,6 +213,9 @@ def test_invalid_configuration_fails_startup(tmp_path,bad):
     if bad=='bad_support': config['minimum_obstacle_support']=1
     if bad=='bad_radius': config['support_radius_m']=0.
     if bad=='bad_thresholds': config.update(ground_tolerance_m=.02,traversable_height_m=.015)
+    if bad=='bad_health_order': config.update({'health.warning_sec':.5,'health.unavailable_sec':.3})
+    if bad=='bad_health_nan': config['health.warning_sec']=math.nan
+    if bad=='bad_health_age': config['max_scan_age_sec']=.4
     path=tmp_path/'invalid.yaml'
     path.write_text(yaml.safe_dump({'rover_perception':{'ros__parameters':config}}))
     result=subprocess.run([EXECUTABLE,'--ros-args','--params-file',str(path)],

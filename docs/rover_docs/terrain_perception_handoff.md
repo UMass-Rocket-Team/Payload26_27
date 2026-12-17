@@ -1,8 +1,51 @@
 # Terrain perception: implementation record and complete design handoff
 
-Updated: December 16, 2026. Repository: Payload26_27; ROS workspace: Rover.
+Updated: December 17, 2026. Repository: Payload26_27; ROS workspace: Rover.
 
-## Current checkpoint — requested moving approach completed
+Fresh context: start with [perception_fresh_agent_handoff.md](perception_fresh_agent_handoff.md).
+This shared record remains the complete original design and implementation history.
+
+## Current checkpoint — F validation ready for review
+
+The lead's **"now move onto F"** authorizes the approved F work. Additive
+controlled scenes, visualization, offline scoring and resource measurement are
+implemented. Read [the F report](perception_component_f_report.md) and the latest
+F checkpoint below for measured results and review flags. Production thresholds,
+clearing policy, localization and C&C stay unchanged. Detection range and
+clearing remain explicit acceptance gates; do not silently relax them.
+
+## Previous checkpoint — E implemented; review required before F
+
+The continuation request authorized Component E. Read
+[perception_component_e_report.md](perception_component_e_report.md) and the
+[latest E record](#component-e-implementation-and-review-checkpoint--december-17-2026).
+Passive diagnostics and freshness guards are implemented. Final near-field
+approach checks pass (130/130 marking cells); the corrected mixed-motion smoke
+still fails its far-field marking audit and remains an explicit integration flag.
+At that historical checkpoint, threshold relaxation, clearing redesign, automatic
+stopping and Component F work awaited direction; the later request authorizes F
+validation only.
+
+## Previous checkpoint — D conservative prototype implemented
+
+The latest request, **"ok next component"**, authorized D after the approach
+follow-up. D adds the approved stock Nav2 rolling map and inflation architecture.
+Read [perception_component_d_report.md](perception_component_d_report.md).
+
+- Full model-derived footprint; 12×12 m, 2 cm grid, odom/base_link, 1 cm padding,
+  20 cm inflation. Marking persists through missing detections.
+- Clearing gate remains unresolved: the mandatory synthetic control reproduced
+  a projected high ray erasing a short obstacle. Clearing and footprint clearing
+  are disabled. No observed free space is claimed; removed objects persist.
+- Gazebo A–D approach: all 92 checked marking cells matched; rolling center
+  followed ~1.02 m. Update cadence ~10 Hz; publication ~3.3 Hz versus configured 5.
+- Four-package workspace build/regression and map/lifecycle contracts passed.
+  Installed Nav2 standalone shutdown crash was reproduced, backtraced, and fixed
+  by a minimal host with explicit callback-group cleanup. Stock layers unchanged.
+- Stop for review before E. No automatic stopping/navigation, voxel backend,
+  clearing acceptance, Pi/hardware acceptance or continuous health claim.
+
+## Previous checkpoint — requested moving approach completed
 
 The latest request was to drive toward the rock from 1.5 m to 0.5 m and check
 whether detections ever arrive, distinguishing isolated from repeated misses.
@@ -1176,3 +1219,478 @@ memory or stopping-policy acceptance is supplied by these two complete drives.
 Approach cleanup: all test launches exited cleanly with no surviving children;
 container `7568f46f9e2f` was restored to its original stopped state. Final source
 and result fingerprints are in `approach/source-manifest.json` (ignored).
+
+
+## Component D restart record — December 16, 2026
+
+D follows the explicit latest progression request; older stop-before-D notes
+above are historical. Previous late acquisition (~0.71 m) remains a limitation,
+not newly accepted stopping safety. Component E has not started.
+
+Implementation and configuration:
+
+- `Rover/launch/perception/terrain_sim.launch.py` opt-in includes the existing
+  A–C/localization/C&C simulation plus `costmap.launch.py`. Existing launchers
+  remain separate; no velocity publisher, navigation server, static map,
+  map→odom dependency or runtime truth input was added.
+- The supported Jazzy costmap was inspected at installed Nav2 **1.3.14**;
+  rclcpp **28.1.22**. `costmap.launch.py` starts a lifecycle-managed stock
+  Costmap2DROS host at `/local_costmap/local_costmap`, publishing the standard
+  `/local_costmap/costmap` OccupancyGrid, and a minimal Nav2 lifecycle manager.
+  Manager autostarts, bond timeout is zero; passive health/recovery is deferred
+  to E. This does not supply continuous sensor freshness assurance.
+- `cpp/local_costmap.cpp` is a minimal host, not a new costmap implementation.
+  Both stock standalone shutdown and a simple lifecycle-only wrapper crashed
+  with exit -11. GDB identified `rclcpp::CallbackGroup::~CallbackGroup()` during
+  Costmap2DROS destruction. The final host handles INT/TERM, completes
+  deactivate/cleanup while ROS is alive, explicitly removes/releases Nav2's
+  protected callback group before releasing its executor, then destroys the
+  node and shuts ROS down. Both managed and direct lifecycle tests plus Gazebo
+  now shut down cleanly. Revalidate this ownership workaround on dependency
+  upgrades; no installed dependency source/binary was patched.
+- `footprint_geometry.py` consumes A's exact `model_geometry.py` primitives and
+  shared URDF transform convention. Fixed primitive XY bounds plus full
+  continuous-joint sweeps form a conservative convex hull. Multi-moving-joint
+  sweeps are rejected. Current 12-vertex unpadded hull spans 225×130.2 mm and
+  includes tracks, mounts and marker overhang; no copied operational footprint.
+  Independent primitive surface samples at 19 wheel angles, changed mounting
+  and track positions validate containment/adaptation.
+- `config/perception/costmap.yaml`: rolling 12×12 m (600²), resolution .02 m,
+  odom global/base_link robot, unknown initially, update/publish requested
+  10/5 Hz, footprint padding .01 m, obstacle + inflation plugins only.
+  Inflation radius .20 m, provisional scaling 10; occupied evidence inflates
+  into adjacent unknown, unknown is not itself an inflation source. Padding
+  and inflation are not accepted hardware safety margins.
+- Distinct original sensor-frame marking and clearing topics are configured
+  with `sensor_frame=lidar_link`. Both source and layer absolute odom-Z filters
+  are broadened to ±1e6 m so C's plane-qualified points are not reclipped by
+  normal odom Z drift. Synthetic ±5 m checks pass.
+- Source ranges derive from A's 10 m processing cap, with two cells (.04 m)
+  discretization slack for Nav2; raytrace minimum derives from the sensor .05 m.
+  Mark minimum is zero because C already applies the 3-D sensor-relative gate.
+  Window clips observations outside ~6 m cardinal extent; this does not expand
+  sensing range. A 7 m map experiment still needs a larger window/benchmark.
+- `observation_persistence=.3` seconds is deliberately POSITIVE and bounded by
+  A's max acquisition age. In inspected Nav2, zero means keep the last cloud
+  indefinitely; it does not mean no retention. Positive age-based expiry
+  prevents stale re-marking after rolling eviction/return. Existing occupied
+  grid cells persist without observations. `expected_update_rate=.3` is an
+  expected interval in seconds despite its parameter name; stock stale-buffer
+  warnings and map publication are not E's health contract. Clock-reset/epoch
+  recovery has not been accepted; a republished map is not fresh sensing.
+- Launch validates frame/range/source roles, finite positive grid/rate/inflation
+  settings, a prototype four-million-cell budget, positive bounded buffering,
+  and rejects enabling clearing/footprint clearing or unrelated layer lists.
+  C's unsupported/unknown categories remain optional separate clouds; D does
+  not invent a new graded uncertainty layer or movement policy.
+
+Clearing gate and validation:
+
+`test_costmap_ros.py` directly exercises the installed Nav2 implementation and
+final host. Initial map is wholly unknown. Tests cover marking, graded
+inflation, retained obstacles across empty observations (missing/occluded or
+removed target), high-ray immunity with clearing disabled, stationary odom
+coordinates under translation/rotation, new rotated observations, ±5 m drift,
+no footprint erasure, rolling eviction and return without stale resurrection,
+delayed observation purge, fresh reobservation and no velocity publishers.
+
+A separately labelled UNSAFE test-only configuration bypasses the production
+launch guard and enables stock projected clearing. With both source buffers
+current, a ray from sensor Z=.0825 m toward a point at Z=1 m clears a 30 mm
+obstacle at X≈1 m despite passing above it. The test PASSES by proving this
+failure mode, not by accepting clearing. Earlier control mistakenly let the
+marking source become stale; Nav2's short-circuit current check then skipped
+clearing, so that failed diagnostic was corrected and retained. A clear ray
+must not be justified solely by its ground/high endpoint label.
+
+The prototype deliberately retains obstacles with clearing and footprint
+clearing disabled, as the original plan permits. It supplies NO free-space
+claims. Physical removal/valid visibility-based clearing remains unresolved;
+there was no Gazebo removal or occlusion acceptance run. Do not silently enable
+stock rays, adopt voxel clearing or a custom layer, or claim the clearing gate
+passed. Revisit qualification/voxel choice with the lead if extending clearing.
+
+Live A–D evidence: ignored `Rover/artifacts/perception/component-d/approach-live-1/`.
+Uses the existing 80 mm block and test-only simulation-clock approach at .1 m/s.
+Start/end front clearance ~1.500/.496 m. First confirmation .716 m, zero further
+misses over the approach, with raw/obstacle outputs observed on all 113 motion
+ticks. `CostmapAudit` retains full grid CDR and publication/update receipts;
+checks recent marking using canonical acquisition TF and the model-derived
+sensor extrinsic, not ground truth. 92/92 checked recent on-map cells match
+lethal cells within a two-cell matching neighborhood. 71 maps and 213 update
+observations; rolling center travel 1.02 m. Final map: 8 lethal, 396 inflated,
+359596 unknown, zero free cells. These repeated cell observations are not
+independent detection trials or a terrain accuracy metric.
+
+Observed wall update intervals: median .09998 s, p95 .10126 s, max .10671 s.
+Wall map publication: median .29993 s, p95 .30150 s, max .30221 s; sim median
+.294 s. Hence ~10 Hz updates but only ~3.3 Hz publication, despite configured
+5 Hz. The inspected Nav2 publish condition quantizes publication onto update
+cycles using a strict simulation-time interval comparison. This is a measured
+cadence flag, not a hard real-time, Pi, sensor-freshness or load-limit claim.
+All live children exit cleanly; canonical odom and gateway publisher ownership
+checks remain. No live rotation, alternate bearing/rock size, prolonged operation
+or hardware acceptance is claimed; rotation/drift/persistence use ROS controls.
+
+Evidence root also retains version-tagged primary source snapshots,
+`contracts-1/` through `contracts-4/`, `shutdown-debug/` GDB backtrace, build and
+workspace logs. Failures and shutdown crashes were kept; do not relabel them.
+`contracts-4/` verifies both corrected map controls; full current package tests
+are also run through colcon. `test_footprint_geometry.py` includes geometry and
+rejection controls for unsafe clearing/source roles, unsupported plugins,
+invalid ranges, buffering, inflation, frame, grid budget and rates.
+
+Reproduce in the sourced ROS container from Rover; choose NEW artifact folders:
+
+```bash
+colcon build --base-paths src --executor sequential
+colcon test --base-paths src --executor sequential --return-code-on-test-failure
+colcon test-result --verbose
+ros2 launch launch/perception/terrain_sim.launch.py
+python3 tests/perception/verify_preprocessing_sim.py --scenario approach --with-costmap --domain 230 --output artifacts/perception/d-new
+python3 -m pytest -q tests/perception/test_footprint_geometry.py tests/perception/test_costmap_ros.py --basetemp artifacts/perception/d-contracts-new
+```
+
+Run live probes serially. The optional `--with-costmap` audit is test-only and
+preserves the existing A–C probe modes. Production runtime depends on stock
+Nav2 costmap/lifecycle packages already present in the devcontainer, not on
+debug clouds, native-pose audits, scipy or test tools. scipy is a declared test
+dependency; numpy is already a runtime dependency for geometry.
+
+Primary implementation references (1.3.14, copies retained with license):
+[obstacle layer](https://github.com/ros-navigation/navigation2/blob/1.3.14/nav2_costmap_2d/plugins/obstacle_layer.cpp),
+[observation buffer](https://github.com/ros-navigation/navigation2/blob/1.3.14/nav2_costmap_2d/src/observation_buffer.cpp),
+[costmap lifecycle/update loop](https://github.com/ros-navigation/navigation2/blob/1.3.14/nav2_costmap_2d/src/costmap_2d_ros.cpp).
+
+Final D verification: full four-package workspace build and regression passed.
+After the final four configuration rejection cases, the complete perception
+package was rerun; consolidated colcon result: **144 reported tests, zero errors,
+failures or skips** (includes test wrappers). These are not 144 independent
+Gazebo scenarios. Final logs: `workspace-build.log`, `workspace-tests.log`,
+`perception-tests-final.log`, `workspace-results-final.log`. No test runtime
+processes remained. Container `7568f46f9e2f` was restored to `exited`. No commit,
+push or deployment was performed by this agent. Baseline HEAD at finish is
+`e7f289d`; prior A–C/approach work was committed externally during this turn.
+D remains uncommitted. Final source/evidence fingerprints: ignored
+`Rover/artifacts/perception/component-d/source-manifest.json`. Stop before E.
+
+## Component E implementation and review checkpoint — December 17, 2026
+
+Authorization: the lead requested continuing perception development using the
+fresh-agent handoff. E is implemented for review. **Stop before F.** This is a
+component checkpoint, not continuous runtime, detection or stopping acceptance.
+The final corrected mixed-motion smoke has an unresolved marking-audit failure;
+the separate complete near-field approach passes its recording/map checks.
+
+### Contract and implementation
+
+- Standard `/diagnostics` has `perception/pipeline` (overall required contract)
+  and `perception/costmap`. States: STARTING/HEALTHY/DEGRADED/UNAVAILABLE in a
+  `state` key; DiagnosticStatus levels OK/WARN/ERROR. Startup waits are bounded
+  by the same .300/.500 s liveness thresholds. Invalid scan rejection degrades
+  immediately. Reports repeat at ~1 Hz and on state/reason transitions; unchanged
+  faults do not generate per-scan warnings.
+- Receipt/processing liveness uses steady time; acquisition/TF checks use ROS
+  time. Main diagnostics include raw frame, original last-valid stamp/current
+  age, point-validity ratio (or not_evaluated), nominal ground/classification
+  flags and counts, latency and reject counters. Counts/flags describe the last
+  attempted/valid scan; stage ages determine whether that evidence is current.
+  The nominal plane still does not establish physical pitch/roll validity.
+- `perception_health.hpp/.cpp` share the state/report logic. `perception_node.cpp`
+  monitors raw receipt and successful processing and consumes internal map
+  feedback. Increasing map counters, validated report time and preserved
+  evidence ages are required; periodic publication alone cannot refresh health.
+  A valid empty obstacle output can be healthy; all-invalid raw cannot.
+- `local_costmap.cpp` hosts the unchanged stock Nav2 obstacle/inflation plugins.
+  Clock dispatch, ingress validation, stock observation callbacks and actual
+  layered updates run serially, avoiding a concurrent clock reset/update race.
+  Nonblocking lifecycle activation permits diagnostics/shutdown with no clock
+  or TF. Initial unknown publication is not an update and is not repeatedly
+  stamped before initialization. D's callback-group destruction order remains.
+- Public C topics stay unchanged. The host validates schema/frame/stamp,
+  sensor-config range/finite points and acquisition-time global TF, then forwards
+  original records/stamps on `/perception/costmap_input/{marking,clearing}`.
+  A bounded 32-message queue waits within the existing acquisition-age budget;
+  no point accumulation/classifier change. Internal publisher depth matches the
+  queue so a delayed batch is not overwritten immediately by an empty result.
+  These internal topics are not an external input API.
+- `updates_total` counts completed `LayeredCostmap::updateMap` calls using a
+  validated canonical localization pose. `observations_total` counts audited
+  ingress batches associated with a current stock marking layer, after its
+  initial ROS-time grace interval. These are **not per-cloud callback receipts**.
+  TF lookup wait tolerance (.050 s) is distinct from E's acquisition/pose-age
+  admission bound (`max_scan_age_sec`, .300 s default). This distinction is
+  covered by a delayed-but-valid 150 ms TF control.
+- Clock progress, fresh admitted observations and a valid pose gate updates;
+  missing/stale prerequisites freeze the rolling window and retain occupied
+  cells. Positive stock observation persistence remains; clearing and footprint
+  clearing remain disabled. Republished retained maps can therefore have a
+  current publication stamp while data evidence is stale: use diagnostics.
+- Normal loss/pause recovers with fresh valid data/TF in the same epoch. Any
+  backwards clock jump, including one between scans, latches UNAVAILABLE until
+  **full perception/localization bringup restart**, matching existing body odom.
+  No automatic restart, watchdog process, C&C change or automatic stopping.
+  Consumers must require `perception/pipeline` and check its steady receipt age.
+- Host update/publication target rates use wall time; update timer supports up
+  to 50 Hz. Configuration changes require restart. Protected lifecycle/executor
+  APIs are version-sensitive: verified Nav2 1.3.14, rclcpp 28.1.22. No installed
+  libraries, sensor pattern, mechanical thresholds or localization settings changed.
+
+### Validation and honest limits
+
+Four packages built and their workspace regression passed. Following the final
+E fixes, perception was rebuilt and its complete suite rerun. Consolidated:
+**160 reported tests, zero errors/failures/skips**, including wrappers, not 160
+independent simulated scenarios. Final logs under ignored
+`Rover/artifacts/perception/component-e/`:
+`workspace-build-final.log`, `workspace-tests-final.log`,
+`build-release-checkpoint.log`, `tests-release-checkpoint.log`,
+`results-release-checkpoint.log`, `health-release-controls/`,
+`colcon-results-release/`. `health-final-ingress/` also retains the explicit
+150 ms TF regression. Earlier failed logs/results remain separately preserved.
+
+Controlled tests cover startup without clock/TF, healthy empty output, raw loss,
+wrong frame/schema, all-invalid/delayed data, acquisition/localization TF loss,
+interrupted C-to-map delivery, a suspended map process, stale-map publication,
+recovery, pause/rewind, retained cells/no rejected marking, configuration rejection
+and transition suppression. Test clocks are paced near real-time so incoming DDS
+messages cannot accidentally accelerate the time controls. These are ROS controls,
+not physical sensor or full Gazebo reset/restart acceptance.
+
+Final `approach-final/` is **PASS_APPROACH_RECORDING** for the whole run, with
+252 raw observations, 251 valid outputs and one TF-rejected scan result. The
+complete 80 mm-cube approach at .1 m/s covered 1.500→.497 m front clearance:
+130/130 recent marking cells matched, 99 grids, 182 update observations and
+~1.02 m rolling travel. Median update interval .119 s (~8.4 Hz); publication
+.217 s (~4.6 Hz wall time). Startup gaps are retained (maximum map gap ~3.25 s),
+not cropped. First confirmation .712 m; **31 unconfirmed scans (~2.82 s) inside
+1 m**, then zero later misses. HEALTHY reports: 22 from each source, alongside
+startup UNAVAILABLE and an observation-expiry fault/recovery. No all-healthy,
+stopping-margin, mission-accuracy or Pi guarantee follows from this result.
+
+Failed live records remain unchanged:
+
+- `live-smoke-1/`: original moving run failed rolling-window auditing. Early E
+  incorrectly treated the 50 ms TF **wait** as a pose **age** bound, and repeatedly
+  published the initial uncentered unknown grid. Those implementation mistakes
+  were corrected; later rolling checks pass. Not a previously passing run.
+- `live-stationary-final/`: despite its historical filename, this is a **failed**
+  earlier checkpoint (insufficient sustained updates), not final acceptance.
+  Pending-scan replacement during TF latency was also fixed with bounded queuing.
+- `live-smoke-corrected/`: the final binary's straight/turn smoke passes rolling
+  checks but **fails recent-marking auditing**. It observed 228 raw/223 valid
+  outputs and four TF rejections, 86 grids and 158 update observations; all
+  children exited cleanly. The 134 confirmed points in 28 nonempty clouds were
+  at sensor ranges 5.337–7.628 m; map lethal-cell maximum was 35. Both health
+  sources reported healthy and faulty intervals. The checked/matched denominator
+  was not saved before the audit assertion; **cause remains unresolved**. Do not
+  infer a passing ratio or treat the separate near-field pass as fixing this run.
+
+No audit threshold, classifier threshold, backend or clearing policy was relaxed
+for these outcomes. No broad F visualization/detection/performance study began.
+Remaining gates include this far-field marking flag, 3D clearing qualification,
+late first detection/stopping margin, full simulation reset/restart behavior,
+prolonged operation, localization impact and hardware. Ask the lead before any
+architecture or acceptance-criteria change following the failure.
+
+Reproduce serially in the sourced container from Rover, using NEW folders:
+
+```bash
+colcon build --base-paths src --executor sequential
+colcon test --base-paths src --executor sequential --return-code-on-test-failure
+colcon test-result --verbose
+ros2 launch launch/perception/terrain_sim.launch.py
+ros2 topic echo /diagnostics
+python3 -m pytest -q tests/perception/test_health_ros.py --basetemp artifacts/perception/e-controls-new
+python3 tests/perception/verify_preprocessing_sim.py --scenario approach --with-costmap --check-health --domain 229 --output artifacts/perception/e-approach-new
+python3 tests/perception/verify_preprocessing_sim.py --scenario smoke --with-costmap --check-health --domain 229 --output artifacts/perception/e-smoke-new
+```
+
+HEAD remains `e7f289d`. D/E are uncommitted; preserve their existing changes.
+Source and evidence fingerprints are in `component-e/source-manifest.json`.
+The original container is restored to stopped after validation. No commit/push,
+remote message, package upgrade, backend change or deployment was performed.
+
+## Component F validation and review checkpoint — December 17, 2026
+
+The lead explicitly requested **"now move onto F"**. This authorizes the original
+F validation plan, not a detection requirement change, new sensor pattern,
+production support tuning, clearing backend change or autonomous stopping.
+[Short F report](perception_component_f_report.md) contains the main results;
+[experiment README](../../Rover/tests/perception/README.md) contains runnable
+commands. **Stop for lead review: F acceptance remains incomplete.**
+
+### Infrastructure and scope
+
+- New `worlds/perception_validation.sdf` with a JSON collision manifest: boxes,
+  spheres (rock/pebble profiles), an occluder/hidden box and separate localization
+  landmarks. `tests/perception/validation_world.py` generates baseline,
+  borderline and mixed scenes at explicit angular offsets. Original
+  `worlds/rover_flat.sdf` is unchanged. Center radius is used for placement
+  distances; do not confuse it with front clearance in the earlier approaches.
+- New `launch/perception/validation_sim.launch.py` includes existing A–E,
+  localization, sensors and manual/scripted C&C. A `world` argument passes through
+  existing wrappers without changing their defaults. World name `rover_flat` is
+  enforced to preserve existing spawn/bridge topic contracts. The test-only
+  headless shim copies controlled geometry without injecting its old rich scene.
+- New RViz preset has raw/filtered/all categories, nominal plane, model,
+  padded footprint, local map, TF and canonical pose. Optional marker derives
+  the existing model support height; it is a finite visualization of the
+  nominal plane, **not fitting, truth or compensation**. Debug publication
+  flags and RViz startup are independent. RViz remains a test dependency.
+- Raw/category/map CDRs, acquisition/receipt traces, canonical TF/odom, native
+  poses, diagnostics, process resources and source logs are saved. Native pose
+  enters offline scoring only. A separate bag fixture archives all relevant
+  visualization/sensor streams; **no command topics** are recorded or replayed.
+  Inspection replay does not run localization or perception algorithms.
+- New tests verify geometric matching for rotated boxes/spheres/floor ambiguity,
+  acquisition-time pose interpolation and separation of scene geometry from
+  sensor/truth plugins. Existing deterministic C++ classification/ground tests
+  and targeted ROS map/health controls are retained.
+
+### Progressive detection study
+
+`large-near-far-phase0/` and `large-near-far-phase1/` each contain six 300 mm cubes
+at .5/1/2/3/5/7 m center radius. Each phase is a separate placement, not an
+independent scan trial. There are **12 placements total**. At each distance:
+
+- .5 and 1 m: **2/2 placements detected**, every complete scored scan in each
+  recording (85 scans at phase 0, 104 at phase 1). Four detected placements total.
+- 2/3/5/7 m: **0/2 each**, despite raw hits surviving A and becoming C candidates.
+  Phase 0 median hits: 4/3/2/2 respectively. Eight missed placements total.
+  The unchanged 4 cm spatial support radius is narrower than far beam spacing.
+
+`borderline-phase0/` and `borderline-phase1/` have **22 placements total** (11 per
+phase; 20 placements have height above 15 mm). Every complete scored scan gives
+these same placement outcomes (93 scans at phase 0, 86 at phase 1):
+
+- 150 mm cube at 1 m: detected; at 2/3/5 m: raw/A candidates but no support.
+- 80 mm cube at .5 m: detected; at 1/2 m: no raw target measurements.
+- 40 mm high ×80 mm wide at .5 m: detected with two candidates; three-point
+  support would reject it. 40 mm high ×150 mm wide at 1 m: no raw hits.
+- 20 mm high ×80 mm wide at .5 m: no raw hits. The 10 mm high ×30 mm wide control
+  also has no raw hits and is below the mechanical obstacle threshold.
+- Six of the 20 above-threshold placements were confirmed; 14 were missed.
+  These are selected deterministic placements, not an unbiased population rate.
+
+Matching: known collision volume expanded 5 mm, world Z>5 mm, native
+acquisition-time pose interpolation. It is a geometric region match, not object
+ID. Reports retain raw/A/candidate/confirmed/unconfirmed/traversable counts,
+per-scan outcomes, missing observer pairs, unmatched points and map results.
+Repeated scans measure stability, not placement independence or confidence.
+
+Offline diagnostics compare radii .02/.04/.08/.18 m and support 2/3. The .08/.18 m
+radii bracket nominal two-degree sampling at 2/5 m; larger radii can merge
+unrelated surfaces. On the measured 300 mm cubes, .08 m recovers 2 m and .18 m
+recovers 3/5 m, but neither recovers 7 m. This is diagnostic only: **no production
+parameter was changed**. The relevant **2–5+ m requirement remains unmet**.
+Near-field beam omissions and the previously recorded late first confirmation
+inside 1 m also remain material. Review sensing/support policy before changing it.
+
+The first far-only scene `baseline-shapes-phase0/` is preserved (four targets,
+all unsupported); adding near controls produced the separately named recordings
+above. Stationary study windows initially began at source startup (8.05–9.43 s
+for the nominal 8 s script); this does not create new independent trials. The
+performance pilot below uses precise script boundaries and excludes startup.
+
+### E moving-map investigation
+
+`e-moving-reproduction-1/` reproduces the unchanged E audit failure: **34/47**
+immediate cells match. The audit now saves checked/matched denominators, exact
+miss cells, cloud/map stamp gaps and canonical transforms **before** the marking
+assertion. Many failing comparisons select clouds only 1–65 ms before a map,
+without establishing that that cloud reached an update/publication cycle.
+
+A separate `analyze_marking_delivery.py` diagnostic checks each nonempty cloud
+against subsequent maps, using the original acquisition-time canonical pose and
+unchanged two-cell geometric tolerance. All **298/298 in-window points** are
+represented within .35 s; median/p95/max first observed representation is
+141/276/338 ms of simulation time. This supports update/publication ordering as
+an explanation for this recording. Later occupancy can originate from earlier
+measurements: **it does not prove per-cloud callback admission/deposition**.
+The historical immediate gate remains failed; a causal criterion needs review,
+not a silent change to the .95 threshold or production timing.
+
+### Matched performance pilot
+
+`paired-1-baseline/` and `paired-1-integrated/` ran serially with identical world,
+sensor YAML, trajectory YAML, seed, environment, clock convention and observer.
+Input equality is checked by `compare_validation.py`. Script timing is emitted
+from its first simulation-clock evaluation to completion: **15.015/15.039 s**.
+The test prefix changes only experiment timing/log markers, not production C&C.
+No tests, RViz or bag recording ran concurrently with the pair. Integrated debug
+clouds, stage statistics and nominal-plane marker were enabled.
+
+Four-vCPU aarch64 development VM/container, ROS Jazzy/Harmonic, Ogre2 headless
+software rendering. `paired-performance.json` has per-process CPU/RSS/trends,
+host load, observer cost, rates, latencies and truth metrics. This is one short
+pair, not causal isolation, long-run stability or Pi feasibility.
+
+- Mean process CPU **1.2208→1.6226 logical cores**; median summed RSS
+  **1.018→1.235 GiB** (+222.8 MiB). RSS sums can double count shared pages.
+  Collector CPU **.502→.538 core** is reported separately, not hidden.
+- RTF **.9977→.9927**. Incoming clouds and canonical odom/TF ~11 Hz simulated;
+  wall rates ~10.97 baseline/~10.92 integrated. Integrated raw observer sees
+  166 stamps, 163 results, 159 valid outputs and **four acquisition-TF rejects**.
+  Three raw stamps lack observed results; do not invent an attribution or call
+  them invalid geometry. Counter deltas and exact missing stamps are saved.
+- Integrated median/p95/max ms: TF **3.38/13.31/51.07**, filtering
+  **14.45/19.76/28.27**, classification **.587/1.080/1.632**; full callback
+  **20.87/31.51/51.16**. Raw-receipt-to-result observer latency
+  **22.49/32.78/51.50**. Previous-callback timers use their original result stamp.
+  Callback timing below the 90.9 ms nominal scan interval does not prove
+  uninterrupted delivery: freshness fault intervals occurred in the active run.
+- Completed map update rate **8.73 sim /8.66 wall Hz**; publication median
+  **.217 sim/.219 wall s** (~4.6 Hz). Layer update duration median/p95/max
+  **.165/.452/.709 ms**. Subsequent-map target representation **6116/6116** checked
+  point observations, with the noncausal limitation above. No free-space claim.
+- Offline localization error uses one fixed initial SE(2) alignment, never
+  fitted drift correction: XY p95 **64.68→67.06 mm**, maxima **67.35→68.49 mm**;
+  yaw p95 **.01666→.01486 rad**. These comparable short results establish no
+  mission accuracy, statistically attributed degradation or orientation robustness.
+- Pipeline includes HEALTHY, DEGRADED and UNAVAILABLE reports. Saved reasons
+  include acquisition TF, observation/clock/raw freshness and localization TF.
+  Do not report an always-healthy benchmark. No unrelated tuning was attempted.
+
+The earlier `pair-1-localization/` remains exploratory, excluded from the pair
+because it used the startup-based window. Initial recordings are never cropped
+or relabeled into later passing experiments.
+
+### Validation, evidence and remaining review
+
+Four-package build/regression: **164 reported tests, zero errors/failures/skips**,
+including wrappers; logs `artifacts/perception/f-workspace-{build,tests,results}.log`.
+New oracle direct check: 3 passes. Controlled SDF `gz sdf -k` passed. RViz loaded
+its config/plugins and OpenGL 4.5 on the existing display, then exited on the
+planned SIGINT timeout (124 is the timeout wrapper result). This is startup
+validation, not human acceptance of every display/rendered point.
+
+All new evidence lives under ignored `artifacts/perception/component-f/`, with
+root `f-*.log` logs. Source/evidence manifest and final XML copies preserve this
+checkpoint. Original D/E failures and source manifests remain untouched. Source
+work is uncommitted; no commit/push was requested.
+
+F status: infrastructure/deliverables are reviewable; detection study and
+performance pilot are measured; F.3 and acceptance remain **partial**. Regression
+reran fault, stale/invalid input, acquisition/localization TF, pause/rewind,
+retention/eviction and deliberately unsafe pass-over controls. Live mixed
+straight/turn was recorded. Existing B tilt and A mount evidence remains
+historical, not a newly completed F integrated scenario. Live physical
+removal/reobservation, integrated mount/tilt, full reset/restart and prolonged
+operation remain deferred. Production clearing and footprint clearing stay
+disabled; no replacement backend, free-space evidence, automatic stopping,
+hardware or safety acceptance was added.
+
+Review the unmet sensing/support objective, near-field omissions, causal marking
+audit and conservative clearing limitation before choosing subsequent changes.
+
+Archive validation: `archive-mixed-2/` contains a **41.5 MiB SQLite bag**, 19,784
+messages over 19.906 wall seconds, with sensors, TF/odom, description, diagnostics,
+map/footprint, categories and nominal-plane marker. No command topic is present.
+Isolated domain-228 inspection replay at 2× passed: **165/165 raw clouds** retained
+schema/frame/stamp/payload; TF/static TF/clock/odom/map/plane were observed. The
+replay observer saw 60 maps and 29 plane markers. This verifies inspection
+record/replay, not reprocessing or estimator accuracy. `archive-mixed-1/` is the
+preserved earlier archive without optional categories/plane. Final package build
+also passed after the optional dependency declarations. Container restored to
+its original stopped state; source remains uncommitted for review.

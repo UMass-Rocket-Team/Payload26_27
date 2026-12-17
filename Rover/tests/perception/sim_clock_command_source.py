@@ -16,11 +16,14 @@ class SimClockScript:
 
     def target(self,wall_now):
         now=self.node.get_clock().now().nanoseconds/1e9
-        if self.started is None: self.started=now
+        if self.started is None:
+            self.started=now
+            self.node.get_logger().info(f'Experiment simulation-time window start_ns={round(now*1e9)}')
         result=self.script.target(now)
         if not self.finished and now-self.started>=sum(s.duration_sec for s in self.script.steps):
             self.finished=True
             self.node.get_logger().info('Approach simulation-time script complete')
+            self.node.get_logger().info(f'Experiment simulation-time window end_ns={round(now*1e9)}')
         return result
 
 

@@ -1,0 +1,272 @@
+{
+  "stage": "mixed",
+  "phase_deg": 0.0,
+  "world_frame": "world",
+  "objects": [
+    {
+      "name": "baseline_0.5m",
+      "shape": "box",
+      "size": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "center": [
+        -0.46984631039295416,
+        -0.17101007166283444,
+        0.15
+      ],
+      "yaw_rad": -2.792526803190927,
+      "role": "target"
+    },
+    {
+      "name": "baseline_1m",
+      "shape": "box",
+      "size": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "center": [
+        -0.8660254037844387,
+        0.49999999999999994,
+        0.15
+      ],
+      "yaw_rad": 2.6179938779914944,
+      "role": "target"
+    },
+    {
+      "name": "baseline_2m",
+      "shape": "box",
+      "size": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "center": [
+        1.0000000000000002,
+        -1.7320508075688772,
+        0.15
+      ],
+      "yaw_rad": -1.0471975511965976,
+      "role": "target"
+    },
+    {
+      "name": "baseline_3m",
+      "shape": "box",
+      "size": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "center": [
+        2.8190778623577253,
+        -1.0260604299770062,
+        0.15
+      ],
+      "yaw_rad": -0.3490658503988659,
+      "role": "target"
+    },
+    {
+      "name": "baseline_5m",
+      "shape": "box",
+      "size": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "center": [
+        4.531538935183249,
+        2.1130913087034973,
+        0.15
+      ],
+      "yaw_rad": 0.4363323129985824,
+      "role": "target"
+    },
+    {
+      "name": "baseline_7m",
+      "shape": "box",
+      "size": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "center": [
+        3.500000000000001,
+        6.06217782649107,
+        0.15
+      ],
+      "yaw_rad": 1.0471975511965976,
+      "role": "target"
+    },
+    {
+      "name": "approach_cube",
+      "shape": "box",
+      "size": [
+        0.08,
+        0.08,
+        0.08
+      ],
+      "center": [
+        1.6525,
+        0,
+        0.04
+      ],
+      "yaw_rad": 0.0,
+      "role": "target"
+    },
+    {
+      "name": "rock_sphere",
+      "shape": "sphere",
+      "radius": 0.04,
+      "center": [
+        0,
+        1,
+        0.04
+      ],
+      "yaw_rad": 0.0,
+      "role": "target"
+    },
+    {
+      "name": "pebble_sphere",
+      "shape": "sphere",
+      "radius": 0.01,
+      "center": [
+        -0.5,
+        0.3,
+        0.01
+      ],
+      "yaw_rad": 0.0,
+      "role": "target"
+    },
+    {
+      "name": "occluder",
+      "shape": "box",
+      "size": [
+        0.1,
+        0.6,
+        0.5
+      ],
+      "center": [
+        -2,
+        0,
+        0.25
+      ],
+      "yaw_rad": 0.0,
+      "role": "target"
+    },
+    {
+      "name": "occluded_cube",
+      "shape": "box",
+      "size": [
+        0.15,
+        0.15,
+        0.15
+      ],
+      "center": [
+        -2.5,
+        0,
+        0.075
+      ],
+      "yaw_rad": 0.0,
+      "role": "target"
+    },
+    {
+      "name": "landmark_0",
+      "shape": "box",
+      "size": [
+        0.3,
+        0.5,
+        1.5
+      ],
+      "center": [
+        -6,
+        -4,
+        0.75
+      ],
+      "yaw_rad": 0.0,
+      "role": "landmark"
+    },
+    {
+      "name": "landmark_1",
+      "shape": "box",
+      "size": [
+        0.3,
+        0.5,
+        1.5
+      ],
+      "center": [
+        -3,
+        4,
+        0.75
+      ],
+      "yaw_rad": 0.2,
+      "role": "landmark"
+    },
+    {
+      "name": "landmark_2",
+      "shape": "box",
+      "size": [
+        0.3,
+        0.5,
+        1.5
+      ],
+      "center": [
+        1,
+        -4,
+        0.75
+      ],
+      "yaw_rad": 0.4,
+      "role": "landmark"
+    },
+    {
+      "name": "landmark_3",
+      "shape": "box",
+      "size": [
+        0.3,
+        0.5,
+        1.5
+      ],
+      "center": [
+        4,
+        4,
+        0.75
+      ],
+      "yaw_rad": 0.6000000000000001,
+      "role": "landmark"
+    },
+    {
+      "name": "landmark_4",
+      "shape": "box",
+      "size": [
+        0.3,
+        0.5,
+        1.5
+      ],
+      "center": [
+        8,
+        -4,
+        0.75
+      ],
+      "yaw_rad": 0.8,
+      "role": "landmark"
+    },
+    {
+      "name": "landmark_5",
+      "shape": "box",
+      "size": [
+        0.3,
+        0.5,
+        1.5
+      ],
+      "center": [
+        10,
+        4,
+        0.75
+      ],
+      "yaw_rad": 1.0,
+      "role": "landmark"
+    }
+  ],
+  "note": "Known static collision geometry. Offline oracle only; scans are repeated observations of each placement."
+}

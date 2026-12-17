@@ -1,5 +1,6 @@
 #include "rover_perception/cloud_preprocessing.hpp"
 #include "rover_perception/classification.hpp"
+#include "rover_perception/perception_health.hpp"
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <tf2_ros/buffer.h>
@@ -17,7 +18,7 @@ using Steady = std::chrono::steady_clock;
 
 class PerceptionNode : public rclcpp::Node {
  public:
-  PerceptionNode() : Node("rover_perception") {
+  PerceptionNode() : Node("rover_perception", rclcpp::NodeOptions().use_clock_thread(false)) {
     sensor_frame_ = parameter<std::string>("sensor_frame", "lidar_link");
     body_frame_ = parameter<std::string>("body_frame", "base_link");
     support_height_ = parameter<double>("ground.support_height_m", 0.);
@@ -30,6 +31,18 @@ class PerceptionNode : public rclcpp::Node {
     timeout_ = parameter<double>("tf_timeout_sec", .05);
     max_age_ = parameter<double>("max_scan_age_sec", .3);
     future_ = parameter<double>("future_tolerance_sec", .05);
+    const auto warning = parameter<double>("health.warning_sec", .3);
+    health_ = std::make_unique<rp::Health>("perception/pipeline", warning,
+      parameter<double>("health.unavailable_sec", .5));
+    if (max_age_ > warning) throw std::invalid_argument("Acquisition age exceeds health warning timeout");
+    for (const auto *stage : {"raw_receipt", "valid_processing", "costmap_observation", "costmap_update"})
+      health_->require(stage);
+    health_output_ = std::make_unique<rp::HealthOutput>(*this);
+    rcl_jump_threshold_t threshold{};
+    threshold.min_backward.nanoseconds = -1;
+    clock_jump_ = get_clock()->create_jump_callback(nullptr, [this](const rcl_time_jump_t &jump) {
+      if (jump.delta.nanoseconds < 0) health_->rewind();
+    }, threshold);
     const bool debug_cloud = parameter<bool>("publish_filtered", false);
     const bool debug_stats = parameter<bool>("publish_stats", false);
     const bool debug_categories = parameter<bool>("publish_categories", false);
@@ -89,11 +102,47 @@ class PerceptionNode : public rclcpp::Node {
     subscription_ = create_subscription<sensor_msgs::msg::PointCloud2>(
       "/lidar/points", rclcpp::SensorDataQoS().keep_last(1),
       [this](sensor_msgs::msg::PointCloud2::ConstSharedPtr c) { receive(*c); });
+    costmap_health_ = create_subscription<diagnostic_msgs::msg::DiagnosticArray>(
+      "/perception/costmap_status", rclcpp::QoS(1),
+      [this](diagnostic_msgs::msg::DiagnosticArray::ConstSharedPtr message) {
+        if (message->status.size() != 1 || message->status[0].name != "perception/costmap") return;
+        if (message->header.stamp.sec < 0 || message->header.stamp.nanosec >= 1000000000) return;
+        const auto report_stamp = rclcpp::Time(message->header.stamp, get_clock()->get_clock_type());
+        const auto transit = (get_clock()->now()-report_stamp).seconds();
+        if (health_->rewound() || report_stamp.nanoseconds() <= 0 || transit > max_age_ || transit < -future_) return;
+        const auto &s = message->status[0];
+        std::map<std::string, std::string> fields;
+        for (const auto &v : s.values) fields[v.key] = v.value;
+        for (const auto &v : s.values) {
+          // Heartbeats and republished maps do not refresh evidence ages.
+          if (v.key == "observations_total" && v.value != costmap_observations_) {
+            update_costmap_age("costmap_observation", fields["observation_age_sec"], v.value,
+              costmap_observations_, transit);
+            costmap_observations_ = v.value;
+          }
+          if (v.key == "updates_total" && v.value != costmap_updates_) {
+            update_costmap_age("costmap_update", fields["update_age_sec"], v.value, costmap_updates_, transit);
+            costmap_updates_ = v.value;
+          }
+        }
+        costmap_reason_ = s.level == s.OK ? "" : s.message;
+        costmap_level_ = s.level;
+        health_->values["costmap_reason"] = s.message;
+        publish_health();
+      });
+    health_timer_ = create_wall_timer(std::chrono::milliseconds(50), [this] { publish_health(); });
     RCLCPP_INFO(get_logger(), "LiDAR preprocessing ready; %zu volumes, range %.3f-%.3f m, nominal ground z=%.6f m",
                 volumes_.size(), minimum_, maximum_, -support_height_);
   }
 
  private:
+  void update_costmap_age(const std::string &stage, const std::string &age, const std::string &counter,
+                          const std::string &previous, double transit) {
+    try {
+      if (!previous.empty() && std::stoull(counter) > std::stoull(previous))
+        health_->seen_age(stage, std::stod(age)+std::max(0., transit));
+    } catch (const std::exception &) {}  // Malformed reports never refresh prerequisites.
+  }
   template<typename T> T parameter(const std::string &name, const T &value) {
     rcl_interfaces::msg::ParameterDescriptor descriptor;
     descriptor.read_only = true;
@@ -128,6 +177,9 @@ class PerceptionNode : public rclcpp::Node {
     timings_.clear();
     classification_ = rp::Classification();
     ++received_;
+    health_->values["raw_frame"] = cloud.header.frame_id;
+    health_->seen("raw_receipt");
+    health_->clock(get_clock()->now().nanoseconds());
     rp::Scan scan;
     scan.header = cloud.header;
     double tf_ms = 0, filter_ms = 0;
@@ -137,8 +189,19 @@ class PerceptionNode : public rclcpp::Node {
       scan.ground.valid = false;
       classification_ = rp::Classification();
       ++invalid_;
+      health_->fault(reason);
+      health_->values["last_rejection"] = reason;
+      health_->values["classification_valid"] = "false";
+      health_->values["ground_reference_valid"] = "false";
+      health_->values["input_points"] = std::to_string(scan.counts.input);
+      const auto &c = scan.counts;
+      health_->values["valid_point_ratio"] = c.input &&
+        c.nonfinite+c.below_min+c.above_max+c.self+c.retained == c.input ?
+        std::to_string(double(c.input-c.nonfinite-c.below_min-c.above_max)/c.input) : "not_evaluated";
       report(scan, start, tf_ms, filter_ms);
+      publish_health();
     };
+    if (health_->rewound()) { reject("clock_rewound_restart_full_bringup"); return; }
     rp::Layout layout;
     const auto schema = rp::validate_cloud(cloud, layout);
     if (!schema.empty()) { reject(schema); return; }
@@ -150,8 +213,6 @@ class PerceptionNode : public rclcpp::Node {
     }
     const rclcpp::Time stamp(cloud.header.stamp, get_clock()->get_clock_type());
     const auto now = get_clock()->now();
-    if (now.nanoseconds() < last_now_ns_) last_stamp_ns_ = 0;
-    last_now_ns_ = now.nanoseconds();
     const double age = (now-stamp).seconds();
     if (stats_pub_) timings_["arrival_age_ms"] = age*1000;
     if (stamp.nanoseconds() <= 0 || now.nanoseconds() <= 0 || age > max_age_ || age < -future_ ||
@@ -223,6 +284,10 @@ class PerceptionNode : public rclcpp::Node {
     if ((finished-stamp).seconds() > max_age_) { reject("stale_after_processing"); return; }
     if (stats_pub_) timings_["post_filter_ms"] =
       std::chrono::duration<double,std::milli>(Steady::now()-post_filter_start).count();
+    if (health_->rewound()) { reject("clock_rewound_restart_full_bringup"); return; }
+    if (std::chrono::duration<double>(Steady::now()-start).count() > max_age_) {
+      reject("processing_wall_deadline"); return;
+    }
     const auto publish_start = Steady::now();
     obstacle_pub_->publish(rp::classified_cloud(cloud,scan,classification_,rp::Category::Obstacle));
     // C's height labels do not prove that a complete costmap column is free.
@@ -240,16 +305,51 @@ class PerceptionNode : public rclcpp::Node {
       timings_["filtered_publish_ms"] = std::chrono::duration<double,std::milli>(Steady::now()-filtered_publish_start).count();
       timings_["after_debug_publish_age_ms"] = (get_clock()->now()-stamp).seconds()*1000;
     }
+    health_->recovered();
+    health_->seen("valid_processing");
+    health_->values["last_valid_stamp_ns"] = std::to_string(stamp.nanoseconds());
+    health_->values["acquisition_age_sec"] = std::to_string((finished-stamp).seconds());
+    health_->values["processing_ms"] = std::to_string(
+      std::chrono::duration<double,std::milli>(Steady::now()-start).count());
+    health_->values["valid_point_ratio"] = std::to_string(scan.counts.input ?
+      double(scan.counts.input-scan.counts.nonfinite-scan.counts.below_min-scan.counts.above_max)/scan.counts.input : 0);
+    health_->values["ground_reference"] = "nominal_body_plane; no_pitch_roll_compensation";
+    health_->values["classification_valid"] = "true";
+    health_->values["ground_reference_valid"] = "true";
+    health_->values["input_points"] = std::to_string(scan.counts.input);
+    health_->values["retained_points"] = std::to_string(scan.counts.retained);
+    health_->values["obstacle_points"] = std::to_string(classification_.obstacles);
+    health_->values["ground_points"] = std::to_string(classification_.ground);
+    health_->values["traversable_points"] = std::to_string(classification_.traversable);
+    health_->values["unknown_points"] = std::to_string(classification_.unknown);
+    health_->values["unconfirmed_points"] = std::to_string(classification_.unconfirmed);
     report(scan, start, tf_ms, filter_ms);
+    publish_health();
+  }
+
+  void publish_health() {
+    const auto now = get_clock()->now();
+    health_->clock(now.nanoseconds());
+    health_->values["received_total"] = std::to_string(received_);
+    health_->values["processed_total"] = std::to_string(processed_);
+    health_->values["rejected_total"] = std::to_string(invalid_);
+    health_->values["tf_rejected_total"] = std::to_string(tf_rejected_);
+    health_->values["stamp_rejected_total"] = std::to_string(stamp_rejected_);
+    const auto found = health_->values.find("last_valid_stamp_ns");
+    if (found != health_->values.end() && !health_->rewound())
+      health_->values["current_valid_scan_age_sec"] = std::to_string(
+        (now.nanoseconds()-std::stoll(found->second))*1e-9);
+    auto status = health_->status();
+    if (!costmap_reason_.empty() && status.level < costmap_level_) {
+      status.level = costmap_level_; status.message = "costmap: "+costmap_reason_;
+      for (auto &v : status.values) if (v.key == "state")
+        v.value = costmap_level_ == status.ERROR ? "UNAVAILABLE" : "DEGRADED";
+    }
+    health_output_->publish(status, now);
   }
 
   void report(const rp::Scan &scan, Steady::time_point start, double tf_ms, double filter_ms) {
     const auto report_start = Steady::now();
-    if (!scan.valid && (scan.reason != last_reason_ || Steady::now()-last_warning_ > std::chrono::seconds(5))) {
-      RCLCPP_WARN(get_logger(), "Scan rejected: %s", scan.reason.c_str());
-      last_warning_ = Steady::now();
-      last_reason_ = scan.reason;
-    }
     if (!stats_pub_) return;
     diagnostic_msgs::msg::DiagnosticArray message;
     message.header = scan.header;  // Acquisition context, never restamped as fresh data.
@@ -327,11 +427,16 @@ class PerceptionNode : public rclcpp::Node {
         previous_stats_publish_ms_, static_cast<long>(previous_result_stamp_ns_), previous_complete_callback_ms_);
   }
 
-  std::string sensor_frame_, body_frame_, last_reason_;
+  std::string sensor_frame_, body_frame_, costmap_reason_, costmap_observations_, costmap_updates_;
+  std::uint8_t costmap_level_ = 0;
   double minimum_, maximum_, padding_, timeout_, max_age_, future_, support_height_;
-  std::int64_t last_stamp_ns_ = 0, last_now_ns_ = 0;
+  std::int64_t last_stamp_ns_ = 0;
   std::uint64_t received_ = 0, processed_ = 0, invalid_ = 0, tf_rejected_ = 0, stamp_rejected_ = 0;
-  Steady::time_point last_warning_{};
+  std::unique_ptr<rp::Health> health_;
+  std::unique_ptr<rp::HealthOutput> health_output_;
+  rclcpp::TimerBase::SharedPtr health_timer_;
+  rclcpp::JumpHandler::SharedPtr clock_jump_;
+  rclcpp::Subscription<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr costmap_health_;
   std::vector<rp::Volume> volumes_;
   rp::ClassifierConfig classifier_;
   rp::Classification classification_;

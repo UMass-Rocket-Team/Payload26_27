@@ -7,9 +7,11 @@ rover_perception:
     self_padding_m: 0.001
     # Bounded measurement-time TF wait across all links, seconds of wall time.
     tf_timeout_sec: 0.05
-    # Input admissibility only; Component E's continuous health is deferred.
+    # Acquisition admissibility (ROS time); health liveness uses steady time.
     max_scan_age_sec: 0.3
     future_tolerance_sec: 0.05
+    health.warning_sec: 0.3
+    health.unavailable_sec: 0.5
     publish_filtered: false
     publish_stats: false
     publish_categories: false
