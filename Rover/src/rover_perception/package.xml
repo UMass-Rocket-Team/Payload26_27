@@ -2,7 +2,7 @@
 <package format="3">
   <name>rover_perception</name>
   <version>0.1.0</version>
-  <description>Raw LiDAR preprocessing, model-derived self filtering and nominal ground reference.</description>
+  <description>Model-derived LiDAR preprocessing, nominal ground reference and supported obstacle classification.</description>
   <maintainer email="adsath8@gmail.com">AdityaSath</maintainer>
   <license>Proprietary</license>
   <buildtool_depend>ament_cmake</buildtool_depend>

@@ -55,7 +55,7 @@ def test_model_tf_filtering_faults_and_recovery(tmp_path, changed_mount):
     rotation=np.array(extrinsic['mapping.extrinsic_R']).reshape(3,3)
     translation=np.array(extrinsic['mapping.extrinsic_T'])
     params={**geometry.geometry_parameters(description), **ground.ground_parameters(description), 'use_sim_time':True,
-            'publish_filtered':True,'publish_stats':True,'tf_timeout_sec':.03}
+            'publish_filtered':True,'publish_stats':True,'publish_categories':True,'tf_timeout_sec':.03}
     paramfile=tmp_path/'perception.yaml'
     paramfile.write_text(yaml.safe_dump({'rover_perception':{'ros__parameters':params}}))
     rspfile=tmp_path/'rsp.yaml'
@@ -71,6 +71,9 @@ def test_model_tf_filtering_faults_and_recovery(tmp_path, changed_mount):
     joints=node.create_publisher(JointState,'/joint_states',10)
     raw=node.create_publisher(PointCloud2,'/lidar/points',qos_profile_sensor_data)
     outputs,stats=[],[]
+    categories={name:[] for name in ['obstacle','clearing','ground','traversable','unconfirmed','unknown']}
+    for name,received in categories.items():
+        node.create_subscription(PointCloud2,'/perception/'+name+'_points',received.append,qos_profile_sensor_data)
     node.create_subscription(PointCloud2,'/perception/filtered_points',outputs.append,qos_profile_sensor_data)
     node.create_subscription(DiagnosticArray,'/perception/preprocessing_stats',stats.append,qos_profile_sensor_data)
     logs=[]; processes=[]; now=[10.]
@@ -119,11 +122,14 @@ def test_model_tf_filtering_faults_and_recovery(tmp_path, changed_mount):
         assert [float(values['ground_normal_'+axis]) for axis in 'xyz']==[0.,0.,1.]
         assert float(values['signed_height_min_m'])==pytest.approx(.0625,abs=1e-6)
         assert float(values['signed_height_max_m'])==pytest.approx(.1525,abs=1e-6)
+        assert values['classification_valid']=='1' and values['obstacles']=='0' and values['unconfirmed']=='3'
         pump()
         out=outputs[-1]
         assert out.header==c.header and out.fields==c.fields
         assert bytes(out.data)==bytes(c.data[32:])  # All fields/padding and sensor coordinates preserved.
         initial_outputs=len(outputs)
+        initial_categories={k:len(v) for k,v in categories.items()}
+        assert categories['obstacle'][-1].width==0 and categories['clearing'][-1].width==0
         s,values=send(c)
         assert values['valid']=='0' and s.message=='stale_future_or_nonincreasing_stamp'
         assert values['ground_valid']=='0'
@@ -143,6 +149,7 @@ def test_model_tf_filtering_faults_and_recovery(tmp_path, changed_mount):
             assert values['valid']=='0', (fault,s.message)
             pump(.05)
             assert len(outputs)==initial_outputs, fault
+            assert {k:len(v) for k,v in categories.items()}==initial_categories, fault
 
         # A valid static sensor transform exists, but wheel-link TF is older than
         # this acquisition. Latest-TF fallback would incorrectly pass this scan.
@@ -152,11 +159,36 @@ def test_model_tf_filtering_faults_and_recovery(tmp_path, changed_mount):
         assert values['valid']=='0'
         pump(.05,False)
         assert len(outputs)==initial_outputs
+        assert {k:len(v) for k,v in categories.items()}==initial_categories
         now[0]+=.1; pump()
         s,values=send(packed([[1,0,0]],now[0]))
         assert s.message=='ok' and values['retained']=='1'
         pump()
         assert len(outputs)==initial_outputs+1
+
+        # Known body-coordinate ground/traversable, supported/isolated high
+        # points and a below-ground ambiguity. Duplicate XYZ has another raw
+        # attribute but must not create another supporting physical location.
+        now[0]+=.1; pump()
+        body=np.array([[.25,0,-.0525],[.3,0,-.0425],[.4,0,-.0275],[.425,0,-.0275],
+                       [.7,0,-.0275],[.8,0,-.0625],[.4,0,-.0275]])
+        sensor=(rotation.T@(body-translation).T).T
+        c=packed(sensor,now[0]); s,values=send(c); pump()
+        assert values['classification_valid']=='1'
+        assert {k:int(values[k]) for k in ['ground','traversable','unknown','unconfirmed','obstacles','unique_candidates']}=={
+            'ground':1,'traversable':1,'unknown':1,'unconfirmed':1,'obstacles':3,'unique_candidates':3}
+        expected={'ground':[0],'traversable':[1],'obstacle':[2,3,6],'unconfirmed':[4],'unknown':[5],'clearing':[]}
+        for name,indices in expected.items():
+            out=categories[name][-1]
+            assert out.header==c.header and out.fields==c.fields
+            assert bytes(out.data)==b''.join(bytes(c.data[i*16:(i+1)*16]) for i in indices)
+        assert values['qualified_clearing']=='0'
+
+        now[0]+=.1; pump()
+        c=packed((rotation.T@(-translation)).reshape(1,3),now[0])
+        s,values=send(c); pump()
+        assert s.message=='valid_self_only' and values['classification_valid']=='1'
+        assert all(v[-1].header==c.header and v[-1].width==0 for v in categories.values())
     finally:
         for p in reversed(processes):
             if p.poll() is None: p.send_signal(signal.SIGINT)
@@ -167,7 +199,8 @@ def test_model_tf_filtering_faults_and_recovery(tmp_path, changed_mount):
     assert all(p.returncode==0 for p in processes)
 
 
-@pytest.mark.parametrize('bad',['missing_geometry','bad_range','missing_ground','wrong_ground_frame','bad_ground'])
+@pytest.mark.parametrize('bad',['missing_geometry','bad_range','missing_ground','wrong_ground_frame','bad_ground',
+                               'bad_support','bad_radius','bad_thresholds'])
 def test_invalid_configuration_fails_startup(tmp_path,bad):
     text=model.robot_description(ROVER/'config/sensors/imu.yaml',ROVER/'config/sensors/lidar.yaml')
     config={**geometry.geometry_parameters(text), **ground.ground_parameters(text)}
@@ -176,6 +209,9 @@ def test_invalid_configuration_fails_startup(tmp_path,bad):
     if bad=='missing_ground': config.pop('ground.support_height_m')
     if bad=='wrong_ground_frame': config['ground.frame']='odom'
     if bad=='bad_ground': config['ground.support_height_m']=-.1
+    if bad=='bad_support': config['minimum_obstacle_support']=1
+    if bad=='bad_radius': config['support_radius_m']=0.
+    if bad=='bad_thresholds': config.update(ground_tolerance_m=.02,traversable_height_m=.015)
     path=tmp_path/'invalid.yaml'
     path.write_text(yaml.safe_dump({'rover_perception':{'ros__parameters':config}}))
     result=subprocess.run([EXECUTABLE,'--ros-args','--params-file',str(path)],

@@ -35,7 +35,7 @@ class GroundAudit:
                 self.rows.append([message.header.stamp.sec*10**9+message.header.stamp.nsec,
                                   p.x, p.y, p.z, q.x, q.y, q.z, q.w])
 
-    def score(self, scans, commands):
+    def score(self, scans, commands, required_modes=('stationary','straight','turn')):
         worlds = list((self.folder/'tmp').glob('rover-sensors-*/rover_flat.sdf'))
         assert len(worlds) == 1
         text = worlds[0].read_text(); (self.folder/'ground-world.sdf').write_text(text)
@@ -60,6 +60,9 @@ class GroundAudit:
             pair = (message.twist.linear.x, message.twist.angular.z)
             ns = message.header.stamp.sec*10**9+message.header.stamp.nanosec
             if not transitions or pair != transitions[-1][1]: transitions.append((ns, pair))
+        if commands:
+            last=commands[-1].header.stamp
+            transitions.append((last.sec*10**9+last.nanosec+1,(0,0)))
         groups = {'stationary': [], 'straight': [], 'turn': []}
         for (start, (v, w)), (end, _) in zip(transitions, transitions[1:]):
             selected = rows[(rows[:, 0] >= start+200_000_000) & (rows[:, 0] < end)]
@@ -68,7 +71,8 @@ class GroundAudit:
             groups[name].append(selected)
         report = dict(support_height_m=self.height, plane_scans_verified=verified, modes={})
         for name, parts in groups.items():
-            assert parts, 'missing '+name+' truth coverage'
+            if name in required_modes: assert parts, 'missing '+name+' truth coverage'
+            if not parts: continue
             selected = np.concatenate(parts)
             rotations = Rotation.from_quat(selected[:, 4:])
             normals = rotations.inv().apply([0, 0, 1])

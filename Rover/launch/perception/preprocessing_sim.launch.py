@@ -14,9 +14,10 @@ def generate_launch_description():
         DeclareLaunchArgument("imu_config", default_value=str(ROVER/"config/sensors/imu.yaml")),
         DeclareLaunchArgument("publish_filtered", default_value="false", choices=["true", "false"]),
         DeclareLaunchArgument("publish_stats", default_value="false", choices=["true", "false"]),
+        DeclareLaunchArgument("publish_categories", default_value="false", choices=["true", "false"]),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(str(ROVER/"launch/localization_sim_launch.py")),
             launch_arguments={k: LaunchConfiguration(k) for k in ("lidar_config", "imu_config")}.items()),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(str(Path(__file__).with_name("preprocessing.launch.py"))),
             launch_arguments={k: LaunchConfiguration(k) for k in
-                              ("lidar_config", "imu_config", "publish_filtered", "publish_stats")}.items()),
+                              ("lidar_config", "imu_config", "publish_filtered", "publish_stats", "publish_categories")}.items()),
     ])

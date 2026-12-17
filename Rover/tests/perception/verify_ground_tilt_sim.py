@@ -42,6 +42,8 @@ def xyz(cloud):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--horizontal-samples', type=int, help='Test-only sensor copy; production config is untouched')
+    parser.add_argument('--cases', nargs='+', help='Run a subset of named fixture cases')
     args = parser.parse_args()
     folder = args.output.resolve(); folder.mkdir(parents=True, exist_ok=False)
     os.environ['GZ_PARTITION'] = 'perception-b-tilt-'+uuid.uuid4().hex
@@ -57,8 +59,14 @@ def main():
     for size in world.findall("model/link/*/geometry/plane/size"): size.text = '400 100'
     definitions = [('level', 0, 0), ('pitch_05', 0, .5), ('pitch_1', 0, 1),
                    ('roll_05', .5, 0), ('roll_1', 1, 0), ('changed_mount', 0, 0), ('changed_contact', 0, 0)]
+    if args.cases:
+        assert set(args.cases) <= {v[0] for v in definitions}
+        definitions = [v for v in definitions if v[0] in args.cases]
     for index, (name, roll, pitch) in enumerate(definitions):
         config = yaml.safe_load((ROVER/'config/sensors/lidar.yaml').read_text())
+        if args.horizontal_samples is not None:
+            assert args.horizontal_samples >= 2
+            config['scan']['horizontal_samples'] = args.horizontal_samples
         if name == 'changed_mount':
             config['mount'].update(x_m=.060, y_m=-.010, z_m=.0525, roll_rad=.1, pitch_rad=-.15, yaw_rad=.5)
         lidar = folder/(name+'-lidar.yaml'); lidar.write_text(yaml.safe_dump(config))
@@ -158,8 +166,9 @@ def main():
                 angular_error_at_5m_m=float(5*np.linalg.norm(normal[:2])/normal[2]),
                 measured_range_m=[float(np.linalg.norm(body[:,:2],axis=1).min()),
                                   float(np.linalg.norm(body[:,:2],axis=1).max())])
-        assert cases['changed_mount']['height'] == cases['level']['height']
-        assert abs(cases['changed_contact']['height']-cases['level']['height']-.003) < 1e-12
+        if 'level' in cases:
+            if 'changed_mount' in cases: assert cases['changed_mount']['height'] == cases['level']['height']
+            if 'changed_contact' in cases: assert abs(cases['changed_contact']['height']-cases['level']['height']-.003) < 1e-12
         result['result'] = 'PASS_B_GAZEBO_CHARACTERIZATION'
     except BaseException as error:
         result['result'] = f'FAIL: {type(error).__name__}: {error}'

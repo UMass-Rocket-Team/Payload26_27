@@ -186,6 +186,9 @@ def launch_rover(context):
         parameters=[{
             "robot_description": ParameterValue(description, value_type=str),
             "use_sim_time": True,
+            # Match joint updates; keep acquisition-time wheel TF within the
+            # perception node's 50 ms wall-time wait under normal simulation load.
+            "publish_frequency": 100.0,
         }],
         output="screen",
     )

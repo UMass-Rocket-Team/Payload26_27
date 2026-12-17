@@ -16,6 +16,15 @@ if args[:2] == ["sim", "-s"]:
     if len(worlds) != 1:
         raise SystemExit("expected exactly one launch-owned sensor world")
     write_scene(worlds[0], run_root=run_root, scene=os.environ["G2_SCENE"])
+    if 'PERCEPTION_NEARFIELD_PHASE_DEG' in os.environ:
+        sys.path.insert(0,str(Path(__file__).resolve().parents[3]/'perception'))
+        from perception_scenarios import add_targets
+        add_targets(worlds[0],run_root,float(os.environ['PERCEPTION_NEARFIELD_PHASE_DEG']))
+    if os.environ.get('PERCEPTION_APPROACH_ROCK')=='1':
+        sys.path.insert(0,str(Path(__file__).resolve().parents[3]/'perception'))
+        from perception_scenarios import add_targets
+        add_targets(worlds[0],run_root,approach=True)
+        (run_root/'approach-world.sdf').write_bytes(worlds[0].read_bytes())
     args += ["--headless-rendering", "--seed", os.environ["G2_SEED"]]
     (run_root/"server-command.json").write_text(json.dumps([os.environ["G2_REAL_GZ"], *args], indent=2)+"\n")
 elif args[:2] == ["sim", "-g"]:

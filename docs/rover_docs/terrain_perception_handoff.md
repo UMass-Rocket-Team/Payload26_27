@@ -2,20 +2,43 @@
 
 Updated: December 16, 2026. Repository: Payload26_27; ROS workspace: Rover.
 
-## Current checkpoint — Component B ready for review
+## Current checkpoint — requested moving approach completed
 
-The lead authorized B with "proceed with the next component" and requested
-short future reports. Read [perception_component_b_report.md](perception_component_b_report.md)
-for results and flags. The existing A report and complete original design remain.
+The latest request was to drive toward the rock from 1.5 m to 0.5 m and check
+whether detections ever arrive, distinguishing isolated from repeated misses.
+See [perception_approach_experiment.md](perception_approach_experiment.md).
 
-- B's plane is 52.5 mm below `base_link`, derived from roller collisions.
-- Four-package build; 113 reported colcon tests without failures; separate
-  Python regression 131 passed / 11 expected GUI skips. 624 live planes verified.
-- Fixed-plane tilt and measured floor-ray errors matter for C's proposed 5 mm
-  tolerance. A's TF drops, timing and localization limitations remain.
-- Truth is test-only/offline; no classification or orientation compensation.
-- Work is uncommitted. **Stop before C; await lead review.**
-- Original A-F text below remains verbatim, SHA256
+- Two complete 0.1 m/s approaches against the 80 mm cube: first confirmed at
+  0.710 / 0.714 m front clearance; zero further misses to ~0.5 m.
+- Inside 1 m, each had 31 consecutive unconfirmed scans (~2.8 s) before acquisition.
+  Main issue is late first detection; stopping margin is not yet accepted.
+- All 226 approach scans had raw and obstacle outputs observed and reason `ok`.
+  Original failed/incomplete harness attempts remain preserved.
+- The reproducible approach uses a test-only simulation-clock source wrapper.
+  No production source, gateway, sensor, threshold or support setting changed.
+- No D implementation or safety acceptance. Review detection/stopping margins
+  using this follow-up; previous stationary omissions remain true.
+
+## Previous checkpoint — C implemented; near-field simulation sensing blocker
+
+The lead authorized progression: **"thats fine move on unless there's a major
+blocker"**. C is implemented and verified; a major sensing gap was reproduced.
+Read [perception_component_c_report.md](perception_component_c_report.md).
+
+- Accuracy within 1 m is the priority; 5 m is early awareness.
+- C: 5/15 mm height thresholds, two distinct candidate points, experimental
+  4 cm support radius; original measurements/context preserved; no free-space
+  inference from missing/unconfirmed/below-ground points.
+- Four-package build; 126 reported colcon tests without failures. Separate
+  Python regression 131 passed / 11 expected GUI skips. 280 category partitions checked.
+- The stock simulated scan misses 80 mm-high blocks at 1 m, 40 mm-high blocks
+  at 0.5 m and 20 mm-high blocks at 0.25 m in both tested angular placements.
+  Raw matches and ray geometry expose missing measurements, not a C support bug.
+- RSP's tested 100 Hz setting is applied. Sensor grid and fixed plane remain.
+- **Stop before D. Resolve/review near-field simulation sampling coverage.**
+  Clearing output is intentionally empty until D validates pass-over semantics.
+- HEAD remains `c202bf8`; investigation/C changes are uncommitted. Original
+  A-F text below remains verbatim, SHA256
   03538cfa5cdae3665a83fd7e126420faefba3a1449668577e28ca0ea027f542f.
 
 ## Initial assignment and authority (history)
@@ -837,3 +860,319 @@ zero failures. No test processes remain (`final-process-check.json` is empty).
 The existing container is stopped again. A report and geometry prerequisite
 fingerprints are unchanged; the original supplied handoff remains verbatim.
 All work is uncommitted. **Stop before C for lead review.**
+
+
+## Flag investigation checkpoint — December 16, 2026
+
+Lead authorized "investigate" after the B flag explanation. Read
+`perception_component_b_investigation.md` for the concise findings. Current HEAD
+is c202bf8 (the lead committed A/B since the earlier checkpoint). No C work,
+localization tuning, default sensor change or default TF-rate change was made.
+
+Confirmed native ray error: installed gz-rendering 8.3.0 uses nearest sampling
+from 128-pixel cube faces at stock 180×11 output. `analyze_ground_rays.py` models
+the cube pixels and compares all retained floor rays against the known floor.
+Baseline pixel-prediction p95 vertical mismatch is below 0.003 mm across the seven
+cases; rare boundary/physics differences remain. Test-only 1440×11 output uses
+512-pixel faces, improves level max to 1.6 mm, but changed-mount max is 18.4 mm.
+No runtime point correction or high-resolution default was adopted.
+
+Confirmed TF bottleneck: RSP actually reports publish_frequency=20 Hz. Traced
+fresh wheel TF commonly arrives 51–66 ms after scan receipt; a longer outlier
+also exists. Probe-only `--rsp-publish-hz 100` changes the temporary RSP instance
+through its parameter service, records before/after rates, and ends with launch.
+Both candidate runs retain only the first acquisition's missing-history TF
+rejection. Startup/history and clock-age checks are preserved. The source launch
+still uses its original implicit 20 Hz default; do not describe it as fixed.
+
+Node changes are optional debug telemetry: per-frame TF waits/failing source,
+latest available TF lag for diagnostics only, scan ages, filter/publication
+phases, previous diagnostic-publication duration and previous callback duration
+through publication. Latest TF is never used to process a scan. The older
+processing_ms omits stats publication; original 384 ms cause remains unproven.
+New traces did not reproduce it (new complete-callback max about 165 ms).
+Timestamp rejects include negative arrival ages down to -328 ms and a separate
+ROS-clock catch-up during processing. Clock/scan skew and rare stalls remain open;
+no safety time limits were relaxed. Original missing callback counters confirm
+four stock and three changed-mount internal scan omissions; preserve these data.
+
+Tracked test utilities: `analyze_ground_rays.py`,
+`analyze_preprocessing_timing.py`; existing live probe adds `--trace-timing` and
+`--rsp-publish-hz`; isolated tilt probe adds `--horizontal-samples` and `--cases`.
+These are test-only controls. All captured source configs/URDF/SDF/protobuf/CDR,
+receipt traces, phase metrics and failed/previous recordings remain under ignored
+`Rover/artifacts/perception/investigation/`. `run-summary.json` indexes five live
+runs. `preinvestigation/` records the original node source and starting revision.
+
+Reproduce from Rover in the sourced existing ROS container, using NEW folders:
+
+```bash
+python3 tests/perception/analyze_ground_rays.py artifacts/perception/component-b/tilt-reviewed
+python3 tests/perception/verify_ground_tilt_sim.py --horizontal-samples 1440 --cases level pitch_05 changed_mount --output artifacts/perception/new-cube512
+python3 tests/perception/verify_preprocessing_sim.py --check-ground --trace-timing --scenario maneuvers --output artifacts/perception/new-trace
+python3 tests/perception/verify_preprocessing_sim.py --check-ground --trace-timing --rsp-publish-hz 100 --scenario maneuvers --output artifacts/perception/new-rsp100
+python3 tests/perception/analyze_preprocessing_timing.py artifacts/perception/new-rsp100
+```
+
+Run Gazebo probes serially. Perception build and scoped regression pass (47
+reported tests, no failures); optional diagnostics did not require a broad GUI
+rerun. Next lead decisions: whether to adopt the tested 100 Hz simulation TF
+setting, and which sensor sampling/accuracy strategy to evaluate before C.
+Do not silently compensate real tilt or alter C's thresholds to hide errors.
+
+Sampling flag for C: stock 11 vertical beams span +/-45 degrees (9-degree
+spacing). Retained level-fixture floor points extend only about 0.95 m from the
+body; the ideal nearest downward beam intersects ground about 0.85 m from the
+sensor. Increasing horizontal samples improves cube precision but leaves those
+vertical directions unchanged. Do not infer 5 m pebble visibility from this test.
+
+Investigation is finished at this checkpoint. No ROS/Gazebo test processes
+remain; container 7568f46f9e2f is stopped again. `preserved-defaults.json` verifies
+seven model/default/A-report files match HEAD; the original full design text
+remains exact. Investigation code/docs are uncommitted. Stop before C.
+
+
+## Near-field priority and revised B follow-up — December 16, 2026
+
+Latest lead direction (verbatim):
+
+> sure you can revisit but at 5m we don't really care if there is much error, they will continue to be corrected as the rover moves closer to the object. We really only care about within 1m for the rover to stay safe
+
+This supersedes a requirement for millimetre-level ground/pebble accuracy at 5 m.
+Keep distant observations for early awareness; prioritize near-field acceptance
+within 1 m. Preserve the original design as history. No runtime processing range
+was truncated, confidence scheme selected, or clearing policy relaxed.
+
+Re-scoring existing native captures (one retained scan per fixture case): stock
+near-field floor residual maxima are 5.9 mm level, 8.0 mm changed mount, and
+about 6.5 mm under held tilt. The fixed body-plane signed-height error reaches
+21.9 mm under 1-degree tilt within 1 m. Higher-resolution control gives native
+near-field maxima 1.6 mm level, 1.7 mm at 0.5-degree pitch, 2.2 mm changed mount;
+its fixed-plane error still reaches 9.0 mm at 0.5-degree pitch. This supports a
+near-field benchmark, not obstacle-detection acceptance or automatic compensation.
+
+The diagnostic band is horizontal radius <=1 m from base_link, retaining the
+original floor-ray selection of sensor-relative range >0.3 m and <10 m. It does
+not cover the innermost region, prove angular obstacle coverage, or measure
+clearance from the footprint. Final near-field tests should report footprint
+clearance and sensor distance separately, including near-body blind spots.
+
+Revised order: apply/validate the tested 100 Hz wheel-TF candidate; benchmark
+known ground and small blocks at 0.25, 0.5 and 1 m, level and held pitch/roll;
+check accuracy, enough support points, moving approach, latency and blind spots.
+Resolve ground-reference/orientation handling where near-field evidence warrants
+it, then revisit C. The 5/15 mm mechanical placeholders remain provisional.
+Distant error alone does not require compensation or delay C. Fresh observations
+must demonstrate correction on approach; missing returns cannot clear previously
+occupied space. Overall safe operation also needs stopping margin/freshness,
+beyond B's plane construction. No autonomy/stopping controller is introduced.
+
+The offline analyzer now supports a reproducible diagnostic range band:
+
+```bash
+python3 tests/perception/analyze_ground_rays.py artifacts/perception/component-b/tilt-reviewed --body-radius-max 1 --output artifacts/perception/investigation/near-field-pixel-audit.json
+python3 tests/perception/analyze_ground_rays.py artifacts/perception/investigation/cube512 --body-radius-max 1 --output artifacts/perception/investigation/near-field-cube512-audit.json
+```
+
+Evidence is ignored under the existing investigation folder, also including
+`near-field-reassessment.json` from an independent calculation. The tracked
+analyzer agrees with that rescore; its unchanged full-range metrics were checked
+against the previous audit. No new Gazebo run or runtime/default change was
+made for this scope revision. C remains unstarted; keep future reports concise.
+
+Near-field reanalysis is complete; container 7568f46f9e2f is stopped again.
+Original supplied text remains verbatim. Next work is the revised B follow-up.
+
+
+## Component C implementation/restart checkpoint — December 16, 2026
+
+Latest authorization: "thats fine move on unless there's a major blocker".
+This superseded the historical stop-before-C gate; the near-field priority and
+accepted B limitations were preserved. Implementation proceeded through C,
+then stopped on a demonstrated near-field simulated-sensor coverage blocker.
+
+Read the short C report for the essential results. Interfaces live in
+`classification.hpp/.cpp`: labels Unknown/Ground/Traversable/Unconfirmed/Obstacle,
+original header/origin, distinct support counts and counters. Comparisons are
+H<-G unknown, [-G,G] ground, (G,T] traversable, H>T candidate. Candidates count
+unique exact body-coordinate positions in a same-scan 3D radius, including self
+once; a spatial hash checks 27 neighboring cells. Radius is inclusive, no
+transitive clustering, ground support or temporal accumulation. Defaults: G=.005,
+T=.015, minimum=2, radius=.04 m (experimental, ~35 mm beam spacing at 1 m).
+No thresholds were swept and no single-hit confirmation mode was introduced.
+
+The node classifies after A/B, then rechecks acquisition freshness before output.
+Invalid/stale input emits no observation clouds. Valid empty/self-only scans
+produce valid empty categories without claiming space is free. Original sensor
+header/frame and full raw records survive extraction; B's sensor origin remains
+available. Optional `publish_categories` adds ground/traversable/unconfirmed/
+unknown PointCloud2 topics. `/perception/obstacle_points` publishes confirmed
+records; `/perception/clearing_points` publishes zero rays because C's height
+labels cannot qualify 2D column clearing. D must resolve pass-over/occlusion.
+Existing scan stats include C counts and classification/publication timings;
+this is not E's periodic health contract.
+
+`view_rover_launch.py` now explicitly sets RSP publish_frequency=100 Hz, adopting
+the earlier tested timing fix. No sensor pattern, geometry, IMU, Point-LIO,
+clock limits, orientation compensation or command path was changed. Source
+gateway and canonical odometry ownership remain validated in the live probes.
+
+Tests: nine new C++ cases cover exact threshold/radius boundaries, negatives,
+duplicates, 3D/local support, grid-vs-independent-brute-force behavior, invalid
+configuration/context, empty scans and original-record extraction. Existing ROS
+contract tests now verify all category payloads, changed mount, stale/missing TF,
+invalid/no-valid-return suppression, valid self-only and classifier config errors.
+Full colcon: 126 reported tests, no failures (includes wrappers). Separate Python
+regression: 131 passed, 11 expected opt-in GUI skips. No new GUI/Pi acceptance.
+
+Controlled tests reuse the existing launch-owned temporary world via an opt-in
+hook in `tests/localization/fixtures/headless-bin/gz`. `perception_scenarios.py`
+adds six known boxes; default worlds/localization probes are unchanged unless
+PERCEPTION_NEARFIELD_PHASE_DEG is set. `classification_sim_audit.py` verifies
+payload/category partition and heights, geometric target matches, no unmatched
+near-field confirmed points in this fixture, and diagnostic 2/4 cm radii and
+2/3 support counts. It also computes nominal and nearest-cube-pixel ray/box
+intersections before the floor. The three missed target cases have zero such
+intersections in both phases. Body stationary/level pose is test-truth-audited.
+
+Two independent angular placements (0 and 1 degree) each detect 3/6 target
+placements; repeated scans are only stability observations. Both miss the
+80×80 mm target at body-center distance 1 m, 40×80 mm at .5 m, and 20×30 mm at
+.25 m. All are inside 1 m clearance from the rover as well. This is a major
+simulation coverage blocker to near-field safety claims; changing classifier
+thresholds or support does not manufacture measurements. Do not silently adopt
+single-hit marking, label missed hazards free, or move to D as an accepted sensor.
+The existing eleven vertical rays are a simulation approximation, not verified
+physical Unitree L1 behavior. Next work should review/benchmark vertical scan
+coverage and computation under the 1 m priority, keeping mechanical thresholds
+fixed. Real motion/tilt and stopping/safety acceptance remain later gates.
+
+Ignored evidence: `Rover/artifacts/perception/component-c/`: build/test logs,
+`nearfield-phase0-final/` (146 complete partitions), `nearfield-phase1/` (134),
+full original raw/filtered/category CDR, per-scan results, commands, native scene
+poses, original target reports and additive `classification-reanalysis.json`.
+The earlier `nearfield-phase0/` failed only because the test oracle omitted the
+end of an all-zero-command interval; it and its recordings are preserved. That
+oracle was fixed and the stationary test rerun. Both final launches shut down
+cleanly. Max measured classification time 5.3 ms; max measured pre-stats callback
+99.5 ms, with debug streams enabled. One startup TF/history rejection per run
+remains; no lossless-throughput or real-time guarantee is claimed.
+
+Reproduce in the sourced ROS container from Rover, using NEW output folders:
+
+```bash
+colcon build --base-paths src --executor sequential
+colcon test --base-paths src --executor sequential --return-code-on-test-failure
+colcon test-result --verbose
+python3 tests/perception/verify_preprocessing_sim.py --scenario stationary --nearfield-phase-deg 0 --domain 222 --output artifacts/perception/c-new-phase0
+python3 tests/perception/verify_preprocessing_sim.py --scenario stationary --nearfield-phase-deg 1 --domain 223 --output artifacts/perception/c-new-phase1
+python3 tests/perception/classification_sim_audit.py artifacts/perception/c-new-phase0 --phase-deg 0
+```
+
+Run Gazebo probes serially. Offline reanalysis adds a report without replacing
+original measurements. The separate Python regression uses the same established
+A/B command; full commands/results are retained in component-c logs. No commit,
+push, merge or deployment was performed. Future reports should stay concise.
+
+Final cleanup: no test runtime processes remained; container `7568f46f9e2f`
+was restored to its original stopped state. Component C is a reviewable checkpoint,
+not near-field safety acceptance. Resume with the sampling blocker above; do not
+start D until it is addressed. Original attachment remains verbatim exactly once;
+Component A report is unchanged.
+
+
+## Moving approach restart record — December 16, 2026
+
+Requested experiment only; no production sensing or classification tuning.
+The target is a static 80×80×80 mm cube, matching C's missed 80 mm case, placed
+straight ahead at world X=1.6525 m. The 225 mm centered chassis starts at X=0:
+front-to-near-face clearance is 1.5 m. Normal gateway requests of 0.1 m/s drive
+one meter, followed by a stop. Actual native pose independently verifies start
+within 2 cm of 1.5 m and settled end within 2 cm of 0.5 m. Ground truth stays
+outside runtime perception, localization and motion control.
+
+Two full bounded approaches:
+
+| Evidence folder | Start/end clearance | First raw target match | First confirmed | Within-1-m initial misses | Misses after confirmation |
+| --- | --- | --- | --- | --- | --- |
+| `approach/run-2/` | 1.500 / 0.502 m | 0.774 m | 0.710 m | 31 ticks, 2.818 s | 0 |
+| `approach/sim-clock-2/` | 1.500 / 0.495 m | 0.778 m | 0.714 m | 31 ticks, 2.818 s | 0 |
+
+Both have 113 approach ticks, every one with raw and obstacle output observed
+and reason `ok`. Empty obstacle clouds count as non-detections. Raw target
+matches are initially classified traversable because the beam strikes low on
+the block; confirmation follows when heights exceed the existing 15 mm
+threshold. No per-frame accumulation or invented obstacle memory was added.
+Repeated scans/runs of this one bearing/block are not broad safety coverage.
+The earlier 1 m stationary miss remains true; motion eventually changes beam
+intersection height. Required detection/stopping margin is unresolved, so no
+D progression or safety acceptance is implied by this experiment.
+
+Test-only changes:
+
+- `perception_scenarios.py` adds one approach block only through the existing
+  opt-in headless fixture. Its world is copied to `approach-world.sdf` before
+  the launch-owned temporary world is removed. Source worlds are untouched.
+- `verify_preprocessing_sim.py --scenario approach` records the existing raw,
+  filtered and category CDR, stats, commands and offline native poses. A ROS
+  launch prefix, filtered to `command_source`, invokes
+  `sim_clock_command_source.py`. It reuses the original source and gateway,
+  changing only script elapsed time to the ROS simulation clock. No pose input.
+  Steady request refresh, header stamps, gateway ramp/timeout limits remain.
+  Completion is detected from the wrapper's explicit log marker. Other
+  scenarios retain their original source/timing and strict pairing checks.
+- For approach captures, incomplete best-effort observer sets are listed in
+  measurements rather than aborting before target scoring. Integrity checks
+  apply only to complete category sets and explicitly count exclusions; the
+  target continuity audit consumes ALL approach raw/obstacle observations.
+- `approach_sim_audit.py` checks the actual fixture dimensions and world,
+  interpolates original scan acquisition poses (linear position/Slerp rotation),
+  transforms original points into world coordinates, and matches the block
+  volume expanded 5 mm with world Z above 5 mm. This is target-region matching,
+  not simulator object-ID truth. Nonfinite points are excluded from matching.
+  Every moving scan is retained in `approach-timeline.json`, including failed
+  processing or missing output; gaps in raw receipt create explicitly unknown,
+  conservative missed ticks. Raw and confirmed continuity are separate. Miss
+  duration includes one observed scan period, nominally 91 ms. Per-distance
+  bins, first confirmation, initial and post-acquisition miss runs are saved.
+
+All attempts remain under ignored `Rover/artifacts/perception/component-c/approach/`:
+`run-1/` stopped at 0.536 m; after a duration adjustment `run-2/` reached 0.502 m.
+`run-3/` and `run-4/` stopped early at 0.618 / 0.568 m as Gazebo slowed while
+the existing source used wall time. They fail the endpoint gate and are not
+counted as complete approaches. This motivated the test-only clock wrapper,
+not a production command-source change. `sim-clock-1/` reached 0.501 m but the
+original strict observer pairing failed on a late debug-stat/category gap at
+22.182 s, after motion ended (~17.5 s). Its original failure and clouds remain;
+the launch world was not retained, so no full replay acceptance is claimed.
+`sim-clock-2/` passes recording, endpoint and clean-shutdown gates; its startup/
+post-approach rejected and incomplete observer stamps remain in measurements.
+They do not overlap the 113 approach ticks. Do not rewrite those failed results
+or describe all six captures as passes.
+
+Validation: controlled initial/isolated/trailing/empty miss-run checks and a
+clock-sequencing control with unrelated wall time passed (`audit-controls.log`).
+Model/ground pytest regression: 23 passed. Both complete runs were independently
+rescored from original retained CDR, native poses, command stamps and saved
+world using the CLI below (`approach-reanalysis.json`); agreement was exact.
+Production implementation was not changed, so the earlier C build/workspace
+regression remains historical evidence, not a newly rerun 126-test suite.
+
+Reproduce serially in the sourced ROS container from Rover, choosing NEW folders:
+
+```bash
+python3 tests/perception/verify_preprocessing_sim.py --scenario approach --domain 229 --output artifacts/perception/approach-new
+python3 tests/perception/approach_sim_audit.py artifacts/perception/approach-new
+python3 -m pytest -q tests/perception/test_model_geometry.py tests/perception/test_ground_geometry.py
+```
+
+CLI replay adds `approach-reanalysis.json`, preserving original measurements
+and `approach-summary.json`. Main valid folders are `approach/run-2/` and
+`approach/sim-clock-2/`; the first uses the earlier wall-time source but achieved
+the requested physical endpoints. Future reproduction uses simulation-clock
+sequencing. No hardware, alternate rock sizes/bearings, slope, speed, obstacle
+memory or stopping-policy acceptance is supplied by these two complete drives.
+
+Approach cleanup: all test launches exited cleanly with no surviving children;
+container `7568f46f9e2f` was restored to its original stopped state. Final source
+and result fingerprints are in `approach/source-manifest.json` (ignored).

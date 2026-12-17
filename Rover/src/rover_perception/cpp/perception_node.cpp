@@ -1,4 +1,5 @@
 #include "rover_perception/cloud_preprocessing.hpp"
+#include "rover_perception/classification.hpp"
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <tf2_ros/buffer.h>
@@ -31,6 +32,14 @@ class PerceptionNode : public rclcpp::Node {
     future_ = parameter<double>("future_tolerance_sec", .05);
     const bool debug_cloud = parameter<bool>("publish_filtered", false);
     const bool debug_stats = parameter<bool>("publish_stats", false);
+    const bool debug_categories = parameter<bool>("publish_categories", false);
+    classifier_.ground_tolerance_m = parameter<double>("ground_tolerance_m", .005);
+    classifier_.traversable_height_m = parameter<double>("traversable_height_m", .015);
+    classifier_.support_radius_m = parameter<double>("support_radius_m", .04);
+    const auto minimum_support = parameter<std::int64_t>("minimum_obstacle_support", 2);
+    if (minimum_support < 2) throw std::invalid_argument("Require >=2 distinct obstacle-support points");
+    classifier_.minimum_support = static_cast<std::size_t>(minimum_support);
+    rp::validate_classifier(classifier_);
     if (sensor_frame_.empty() || body_frame_.empty() || sensor_frame_ == body_frame_ ||
         !std::isfinite(minimum_) || !std::isfinite(maximum_) || minimum_ <= 0 || maximum_ <= minimum_ ||
         !std::isfinite(padding_) || padding_ < 0 || !std::isfinite(timeout_) || timeout_ < 0 ||
@@ -66,6 +75,17 @@ class PerceptionNode : public rclcpp::Node {
       "/perception/filtered_points", rclcpp::SensorDataQoS().keep_last(1));
     if (debug_stats) stats_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>(
       "/perception/preprocessing_stats", rclcpp::SensorDataQoS().keep_last(10));
+    obstacle_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(
+      "/perception/obstacle_points", rclcpp::SensorDataQoS().keep_last(1));
+    clearing_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(
+      "/perception/clearing_points", rclcpp::SensorDataQoS().keep_last(1));
+    if (debug_categories) {
+      for (const auto &[category,name] : std::map<rp::Category,std::string>{
+          {rp::Category::Unknown,"unknown"},{rp::Category::Ground,"ground"},
+          {rp::Category::Traversable,"traversable"},{rp::Category::Unconfirmed,"unconfirmed"}})
+        category_pubs_[category] = create_publisher<sensor_msgs::msg::PointCloud2>(
+          "/perception/"+name+"_points", rclcpp::SensorDataQoS().keep_last(1));
+    }
     subscription_ = create_subscription<sensor_msgs::msg::PointCloud2>(
       "/lidar/points", rclcpp::SensorDataQoS().keep_last(1),
       [this](sensor_msgs::msg::PointCloud2::ConstSharedPtr c) { receive(*c); });
@@ -105,6 +125,8 @@ class PerceptionNode : public rclcpp::Node {
 
   void receive(const sensor_msgs::msg::PointCloud2 &cloud) {
     const auto start = Steady::now();
+    timings_.clear();
+    classification_ = rp::Classification();
     ++received_;
     rp::Scan scan;
     scan.header = cloud.header;
@@ -112,6 +134,8 @@ class PerceptionNode : public rclcpp::Node {
     auto reject = [&](const std::string &reason) {
       scan.valid = false;
       scan.reason = reason;
+      scan.ground.valid = false;
+      classification_ = rp::Classification();
       ++invalid_;
       report(scan, start, tf_ms, filter_ms);
     };
@@ -129,6 +153,7 @@ class PerceptionNode : public rclcpp::Node {
     if (now.nanoseconds() < last_now_ns_) last_stamp_ns_ = 0;
     last_now_ns_ = now.nanoseconds();
     const double age = (now-stamp).seconds();
+    if (stats_pub_) timings_["arrival_age_ms"] = age*1000;
     if (stamp.nanoseconds() <= 0 || now.nanoseconds() <= 0 || age > max_age_ || age < -future_ ||
         stamp.nanoseconds() <= last_stamp_ns_) {
       ++stamp_rejected_;
@@ -141,11 +166,35 @@ class PerceptionNode : public rclcpp::Node {
       const auto deadline = tf_start+std::chrono::duration_cast<Steady::duration>(
         std::chrono::duration<double>(timeout_));
       std::map<std::string, Eigen::Isometry3d> transforms;
-      transforms.emplace(sensor_frame_, transform(sensor_frame_, stamp, deadline));
+      auto lookup = [&](const std::string &source) {
+        const auto began = Steady::now();
+        try {
+          const auto result = transform(source, stamp, deadline);
+          if (stats_pub_) timings_["tf_wait_"+source+"_ms"] =
+            std::chrono::duration<double,std::milli>(Steady::now()-began).count();
+          return result;
+        } catch (const std::exception &) {
+          if (stats_pub_) {
+            timings_["tf_failed_"+source] = 1;
+            timings_["tf_wait_"+source+"_ms"] =
+              std::chrono::duration<double,std::milli>(Steady::now()-began).count();
+            // Latest TF is observed only for diagnostics, never substituted
+            // for the missing acquisition-time transform.
+            try {
+              const auto latest = buffer_->lookupTransform(body_frame_, source,
+                rclcpp::Time(0, 0, get_clock()->get_clock_type()));
+              timings_["tf_latest_lag_"+source+"_ms"] =
+                (stamp-rclcpp::Time(latest.header.stamp, get_clock()->get_clock_type())).seconds()*1000;
+            } catch (const std::exception &) {}
+          }
+          throw;
+        }
+      };
+      transforms.emplace(sensor_frame_, lookup(sensor_frame_));
       std::vector<rp::ResolvedVolume> resolved;
       resolved.reserve(volumes_.size());
       for (const auto &v : volumes_) {
-        if (!transforms.count(v.frame)) transforms.emplace(v.frame, transform(v.frame, stamp, deadline));
+        if (!transforms.count(v.frame)) transforms.emplace(v.frame, lookup(v.frame));
         resolved.push_back({v, (transforms.at(v.frame)*v.link_from_volume).inverse()});
       }
       tf_ms = std::chrono::duration<double,std::milli>(Steady::now()-tf_start).count();
@@ -159,17 +208,43 @@ class PerceptionNode : public rclcpp::Node {
     }
     ++processed_;
     if (!scan.valid) { reject(scan.reason); return; }
+    scan.ground = rp::fixed_ground_reference(support_height_, body_frame_, scan.header);
+    const auto classification_start = Steady::now();
+    classification_ = rp::classify(scan,classifier_,body_frame_);
+    if (stats_pub_) timings_["classification_ms"] =
+      std::chrono::duration<double,std::milli>(Steady::now()-classification_start).count();
+    if (!classification_.valid) { reject(classification_.reason); return; }
+    const auto post_filter_start = Steady::now();
     const auto finished = get_clock()->now();
+    if (stats_pub_) timings_["after_filter_age_ms"] = (finished-stamp).seconds()*1000;
     if (finished < now || (finished-stamp).seconds() < -future_) {
       reject("clock_changed_after_processing"); return;
     }
     if ((finished-stamp).seconds() > max_age_) { reject("stale_after_processing"); return; }
-    scan.ground = rp::fixed_ground_reference(support_height_, body_frame_, scan.header);
+    if (stats_pub_) timings_["post_filter_ms"] =
+      std::chrono::duration<double,std::milli>(Steady::now()-post_filter_start).count();
+    const auto publish_start = Steady::now();
+    obstacle_pub_->publish(rp::classified_cloud(cloud,scan,classification_,rp::Category::Obstacle));
+    // C's height labels do not prove that a complete costmap column is free.
+    // Publish no clearing rays until D validates pass-over/occlusion semantics.
+    rp::Scan no_clearing;
+    no_clearing.valid = true; no_clearing.header = scan.header;
+    clearing_pub_->publish(rp::filtered_cloud(cloud,no_clearing));
+    for (const auto &[category,publisher] : category_pubs_)
+      publisher->publish(rp::classified_cloud(cloud,scan,classification_,category));
+    if (stats_pub_) timings_["classification_publish_ms"] =
+      std::chrono::duration<double,std::milli>(Steady::now()-publish_start).count();
+    const auto filtered_publish_start = Steady::now();
     if (cloud_pub_) cloud_pub_->publish(rp::filtered_cloud(cloud, scan));
+    if (stats_pub_) {
+      timings_["filtered_publish_ms"] = std::chrono::duration<double,std::milli>(Steady::now()-filtered_publish_start).count();
+      timings_["after_debug_publish_age_ms"] = (get_clock()->now()-stamp).seconds()*1000;
+    }
     report(scan, start, tf_ms, filter_ms);
   }
 
   void report(const rp::Scan &scan, Steady::time_point start, double tf_ms, double filter_ms) {
+    const auto report_start = Steady::now();
     if (!scan.valid && (scan.reason != last_reason_ || Steady::now()-last_warning_ > std::chrono::seconds(5))) {
       RCLCPP_WARN(get_logger(), "Scan rejected: %s", scan.reason.c_str());
       last_warning_ = Steady::now();
@@ -205,6 +280,17 @@ class PerceptionNode : public rclcpp::Node {
     value("sensor_origin_body_y", scan.sensor_origin_body.y());
     value("sensor_origin_body_z", scan.sensor_origin_body.z());
     value("ground_valid", scan.ground.valid);
+    value("classification_valid", classification_.valid);
+    if (classification_.valid) {
+      value("ground", classification_.ground);
+      value("traversable", classification_.traversable);
+      value("unknown", classification_.unknown);
+      value("candidates", classification_.candidates);
+      value("unique_candidates", classification_.unique_candidates);
+      value("unconfirmed", classification_.unconfirmed);
+      value("obstacles", classification_.obstacles);
+      value("qualified_clearing", 0);
+    }
     if (scan.ground.valid) {
       value("ground_offset_m", scan.ground.offset);
       value("ground_normal_x", scan.ground.normal.x());
@@ -222,9 +308,23 @@ class PerceptionNode : public rclcpp::Node {
     }
     value("tf_ms", tf_ms);
     value("filter_ms", filter_ms);
+    // Publishing this result can itself block. Expose its measured duration
+    // on the next result rather than calling a pre-publish timer a full callback.
+    value("previous_result_stamp_ns", previous_result_stamp_ns_);
+    value("previous_stats_publish_ms", previous_stats_publish_ms_);
+    value("previous_complete_callback_ms", previous_complete_callback_ms_);
+    for (const auto &timing : timings_) value(timing.first, timing.second);
+    value("report_prepare_ms", std::chrono::duration<double,std::milli>(Steady::now()-report_start).count());
     value("processing_ms", std::chrono::duration<double,std::milli>(Steady::now()-start).count());
     message.status.push_back(status);
+    const auto stats_start = Steady::now();
     stats_pub_->publish(message);
+    previous_stats_publish_ms_ = std::chrono::duration<double,std::milli>(Steady::now()-stats_start).count();
+    previous_complete_callback_ms_ = std::chrono::duration<double,std::milli>(Steady::now()-start).count();
+    previous_result_stamp_ns_ = static_cast<std::int64_t>(scan.header.stamp.sec)*1000000000+scan.header.stamp.nanosec;
+    if (previous_stats_publish_ms_ > 100)
+      RCLCPP_WARN(get_logger(), "Debug stats publication stalled %.3f ms at stamp %ld; full callback %.3f ms",
+        previous_stats_publish_ms_, static_cast<long>(previous_result_stamp_ns_), previous_complete_callback_ms_);
   }
 
   std::string sensor_frame_, body_frame_, last_reason_;
@@ -233,6 +333,14 @@ class PerceptionNode : public rclcpp::Node {
   std::uint64_t received_ = 0, processed_ = 0, invalid_ = 0, tf_rejected_ = 0, stamp_rejected_ = 0;
   Steady::time_point last_warning_{};
   std::vector<rp::Volume> volumes_;
+  rp::ClassifierConfig classifier_;
+  rp::Classification classification_;
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr obstacle_pub_, clearing_pub_;
+  std::map<rp::Category,rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr> category_pubs_;
+  // Optional per-scan debug timing; no policy, TF fallback or health behavior.
+  std::map<std::string, double> timings_;
+  std::int64_t previous_result_stamp_ns_ = 0;
+  double previous_stats_publish_ms_ = 0, previous_complete_callback_ms_ = 0;
   std::unique_ptr<tf2_ros::Buffer> buffer_;
   std::shared_ptr<tf2_ros::TransformListener> listener_;
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr subscription_;

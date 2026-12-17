@@ -34,6 +34,7 @@ def start(context):
                              {"range_min_m": float(sensor["scan"]["range_min_m"]),
                               "use_sim_time": value("use_sim_time") == "true",
                               "publish_filtered": value("publish_filtered") == "true",
+                              "publish_categories": value("publish_categories") == "true",
                               "publish_stats": value("publish_stats") == "true"}])]
 
 
@@ -45,5 +46,6 @@ def generate_launch_description():
         DeclareLaunchArgument("use_sim_time", default_value="true", choices=["true", "false"]),
         DeclareLaunchArgument("publish_filtered", default_value="false", choices=["true", "false"]),
         DeclareLaunchArgument("publish_stats", default_value="false", choices=["true", "false"]),
+        DeclareLaunchArgument("publish_categories", default_value="false", choices=["true", "false"]),
         OpaqueFunction(function=start),
     ])

@@ -2,6 +2,11 @@
 
 December 16, 2026. Implemented; ready for review. C has not started.
 
+Follow-up: [flag investigation and tested options](perception_component_b_investigation.md).
+
+**Current priority:** accurate perception within **1 m**; 5 m is early awareness.
+The follow-up separates near-field findings from the original full-range flags.
+
 - Plane: **52.5 mm below `base_link`**, derived from roller collisions and model
   transforms. Invalid support geometry fails startup. Each valid scan carries
   the plane, acquisition context and signed-height interface.
@@ -17,8 +22,8 @@ December 16, 2026. Implemented; ready for review. C has not started.
   A valid nominal reference does not establish that the rover is level.
 - Isolated level-floor returns: **4.6 mm p95 / 5.9 mm max** signed-height error.
   Tilted/changed-mount fixtures show world-floor residuals up to **73 mm**.
-  Cause/mitigation remains unresolved; revisit C's proposed **5 mm tolerance**
-  before claiming pebble detection accuracy.
+  Follow-up identifies coarse GPU sampling as the main cause. Tested higher
+  resolution still exceeds C's proposed **5 mm tolerance** in some cases.
 - Live runs retain **11 TF rejects, 2 timestamp/age rejects**, observer gaps and
   a **384 ms callback outlier**. Existing A/localization limitations remain.
 

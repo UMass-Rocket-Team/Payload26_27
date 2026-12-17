@@ -12,3 +12,9 @@ rover_perception:
     future_tolerance_sec: 0.05
     publish_filtered: false
     publish_stats: false
+    publish_categories: false
+    ground_tolerance_m: 0.005
+    traversable_height_m: 0.015
+    minimum_obstacle_support: 2
+    # Experimental: adjacent 2-degree beams are ~35 mm apart at 1 m.
+    support_radius_m: 0.04
