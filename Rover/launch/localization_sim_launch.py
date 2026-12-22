@@ -21,8 +21,10 @@ def generate_launch_description():
     simulator = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(str(ROVER/"launch/simulation/view_rover_launch.py")),
         launch_arguments={"imu_enabled": "true", "lidar_enabled": "true", "shutdown_on_sensor_exit": "false",
-                          "localization_odometry": "true",
+                          "localization_odometry": "true", "world": LaunchConfiguration("world"),
                           "imu_config": LaunchConfiguration("imu_config"),
+                          "experimental_motor_response_tau_s": LaunchConfiguration("experimental_motor_response_tau_s"),
+                          "experimental_motor_response_order": LaunchConfiguration("experimental_motor_response_order"),
                           "lidar_config": LaunchConfiguration("lidar_config")}.items())
     controllers = Node(package="controller_manager", executable="spawner",
                        arguments=["joint_state_broadcaster", "diff_drive_controller", "--controller-manager",
@@ -60,6 +62,10 @@ def generate_launch_description():
 
     return LaunchDescription([
         *shared.arguments(simulation=True),
+        DeclareLaunchArgument("experimental_motor_response_order", default_value="1", choices=["1", "2"]),
+        DeclareLaunchArgument("experimental_motor_response_tau_s", default_value="off",
+                              description="Opt-in uncalibrated simulation actuator response; seconds or off."),
+        DeclareLaunchArgument("world", default_value=str(ROVER/"worlds/rover_flat.sdf")),
         DeclareLaunchArgument("log_level", default_value="info"),
         DeclareLaunchArgument("input_mode", default_value="keyboard", choices=["keyboard", "scripted"]),
         DeclareLaunchArgument("script_path", default_value=str(share/"config/example_script.yaml")),

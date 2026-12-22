@@ -15,7 +15,24 @@ if args[:2] == ["sim", "-s"]:
     worlds = [Path(a) for a in args if a.endswith("/rover_flat.sdf")]
     if len(worlds) != 1:
         raise SystemExit("expected exactly one launch-owned sensor world")
-    write_scene(worlds[0], run_root=run_root, scene=os.environ["G2_SCENE"])
+    if os.environ.get('PERCEPTION_CONTROLLED_WORLD')=='1':
+        # F supplies a complete, known scene. Preserve its collision geometry.
+        # Restrict interception to the launch-owned temporary copy as before.
+        path=worlds[0].resolve()
+        if not path.is_relative_to(run_root/'tmp') or not path.parent.name.startswith('rover-sensors-'):
+            raise SystemExit('controlled world must be a run-owned temporary sensor world')
+        (run_root/'validation-world.sdf').write_bytes(path.read_bytes())
+    else:
+        write_scene(worlds[0], run_root=run_root, scene=os.environ["G2_SCENE"])
+    if 'PERCEPTION_NEARFIELD_PHASE_DEG' in os.environ:
+        sys.path.insert(0,str(Path(__file__).resolve().parents[3]/'perception'))
+        from perception_scenarios import add_targets
+        add_targets(worlds[0],run_root,float(os.environ['PERCEPTION_NEARFIELD_PHASE_DEG']))
+    if os.environ.get('PERCEPTION_APPROACH_ROCK')=='1':
+        sys.path.insert(0,str(Path(__file__).resolve().parents[3]/'perception'))
+        from perception_scenarios import add_targets
+        add_targets(worlds[0],run_root,approach=True)
+        (run_root/'approach-world.sdf').write_bytes(worlds[0].read_bytes())
     args += ["--headless-rendering", "--seed", os.environ["G2_SEED"]]
     (run_root/"server-command.json").write_text(json.dumps([os.environ["G2_REAL_GZ"], *args], indent=2)+"\n")
 elif args[:2] == ["sim", "-g"]:

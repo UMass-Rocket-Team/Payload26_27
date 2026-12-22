@@ -1,0 +1,214 @@
+Panels:
+- Class: rviz_common/Displays
+  Name: Displays
+Visualization Manager:
+  Class: ''
+  Global Options:
+    Fixed Frame: odom
+    Background Color: 35; 35; 35
+    Frame Rate: 20
+  Displays:
+  - Class: rviz_default_plugins/Grid
+    Name: Odom grid
+    Enabled: true
+    Cell Size: 1.0
+    Plane Cell Count: 20
+  - Class: rviz_default_plugins/RobotModel
+    Name: Rover model
+    Enabled: true
+    Description Source: Topic
+    Description Topic:
+      Value: /robot_description
+      Durability Policy: Transient Local
+      Reliability Policy: Reliable
+    Visual Enabled: true
+    Collision Enabled: false
+  - Class: rviz_default_plugins/PointCloud2
+    Enabled: false
+    Size (Pixels): 3
+    Size (m): 0.01
+    Style: Points
+    Color Transformer: FlatColor
+    Position Transformer: XYZ
+    Queue Size: 5
+    Decay Time: 0
+    Name: Raw LiDAR
+    Topic:
+      Value: /lidar/points
+      Reliability Policy: Best Effort
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Depth: 5
+    Color: 150; 150; 150
+  - Class: rviz_default_plugins/PointCloud2
+    Enabled: false
+    Size (Pixels): 3
+    Size (m): 0.01
+    Style: Points
+    Color Transformer: FlatColor
+    Position Transformer: XYZ
+    Queue Size: 5
+    Decay Time: 0
+    Name: Filtered
+    Topic:
+      Value: /perception/filtered_points
+      Reliability Policy: Best Effort
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Depth: 5
+    Color: 255; 255; 255
+  - Class: rviz_default_plugins/PointCloud2
+    Enabled: true
+    Size (Pixels): 3
+    Size (m): 0.01
+    Style: Points
+    Color Transformer: FlatColor
+    Position Transformer: XYZ
+    Queue Size: 5
+    Decay Time: 0
+    Name: Obstacle
+    Topic:
+      Value: /perception/obstacle_points
+      Reliability Policy: Best Effort
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Depth: 5
+    Color: 255; 40; 40
+  - Class: rviz_default_plugins/PointCloud2
+    Enabled: false
+    Size (Pixels): 3
+    Size (m): 0.01
+    Style: Points
+    Color Transformer: FlatColor
+    Position Transformer: XYZ
+    Queue Size: 5
+    Decay Time: 0
+    Name: Ground
+    Topic:
+      Value: /perception/ground_points
+      Reliability Policy: Best Effort
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Depth: 5
+    Color: 70; 200; 70
+  - Class: rviz_default_plugins/PointCloud2
+    Enabled: false
+    Size (Pixels): 3
+    Size (m): 0.01
+    Style: Points
+    Color Transformer: FlatColor
+    Position Transformer: XYZ
+    Queue Size: 5
+    Decay Time: 0
+    Name: Traversable
+    Topic:
+      Value: /perception/traversable_points
+      Reliability Policy: Best Effort
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Depth: 5
+    Color: 70; 200; 255
+  - Class: rviz_default_plugins/PointCloud2
+    Enabled: false
+    Size (Pixels): 3
+    Size (m): 0.01
+    Style: Points
+    Color Transformer: FlatColor
+    Position Transformer: XYZ
+    Queue Size: 5
+    Decay Time: 0
+    Name: Unconfirmed
+    Topic:
+      Value: /perception/unconfirmed_points
+      Reliability Policy: Best Effort
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Depth: 5
+    Color: 255; 180; 0
+  - Class: rviz_default_plugins/PointCloud2
+    Enabled: false
+    Size (Pixels): 3
+    Size (m): 0.01
+    Style: Points
+    Color Transformer: FlatColor
+    Position Transformer: XYZ
+    Queue Size: 5
+    Decay Time: 0
+    Name: Unknown
+    Topic:
+      Value: /perception/unknown_points
+      Reliability Policy: Best Effort
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Depth: 5
+    Color: 180; 70; 255
+  - Class: rviz_default_plugins/PointCloud2
+    Enabled: false
+    Size (Pixels): 3
+    Size (m): 0.01
+    Style: Points
+    Color Transformer: FlatColor
+    Position Transformer: XYZ
+    Queue Size: 5
+    Decay Time: 0
+    Name: Clearing
+    Topic:
+      Value: /perception/clearing_points
+      Reliability Policy: Best Effort
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Depth: 5
+    Color: 255; 255; 100
+  - Class: rviz_default_plugins/Marker
+    Name: Nominal model plane (no tilt compensation)
+    Enabled: true
+    Marker Topic:
+      Value: /perception/nominal_ground_reference
+      Reliability Policy: Reliable
+      Durability Policy: Volatile
+  - Class: rviz_default_plugins/Map
+    Name: Local costmap (occupied and unknown)
+    Enabled: true
+    Topic:
+      Value: /local_costmap/costmap
+      Reliability Policy: Reliable
+      Durability Policy: Transient Local
+    Color Scheme: costmap
+    Alpha: 0.7
+  - Class: rviz_default_plugins/Polygon
+    Name: Padded footprint
+    Enabled: true
+    Topic:
+      Value: /local_costmap/published_footprint
+      Reliability Policy: Reliable
+      Durability Policy: Volatile
+    Color: 0; 255; 255
+  - Class: rviz_default_plugins/TF
+    Name: TF
+    Enabled: false
+    Show Names: true
+  - Class: rviz_default_plugins/Odometry
+    Name: Canonical body pose
+    Enabled: true
+    Topic:
+      Value: /odom
+      Reliability Policy: Best Effort
+      Durability Policy: Volatile
+    Keep: 1
+  Tools:
+  - Class: rviz_default_plugins/Interact
+  - Class: rviz_default_plugins/MoveCamera
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 5.0
+      Pitch: 0.8
+      Yaw: 0.5
+      Target Frame: base_link
+      Focal Point:
+        X: 0.0
+        Y: 0.0
+        Z: 0.0
+Window Geometry:
+  Width: 1280
+  Height: 800

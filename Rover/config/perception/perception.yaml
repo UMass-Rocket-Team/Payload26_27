@@ -1,0 +1,22 @@
+rover_perception:
+  ros__parameters:
+    sensor_frame: lidar_link
+    body_frame: base_link
+    # range_min_m is supplied by launch from the authoritative sensor config.
+    range_max_m: 10.0
+    self_padding_m: 0.001
+    # Bounded measurement-time TF wait across all links, seconds of wall time.
+    tf_timeout_sec: 0.05
+    # Acquisition admissibility (ROS time); health liveness uses steady time.
+    max_scan_age_sec: 0.3
+    future_tolerance_sec: 0.05
+    health.warning_sec: 0.3
+    health.unavailable_sec: 0.5
+    publish_filtered: false
+    publish_stats: false
+    publish_categories: false
+    ground_tolerance_m: 0.005
+    traversable_height_m: 0.015
+    minimum_obstacle_support: 2
+    # Experimental: adjacent 2-degree beams are ~35 mm apart at 1 m.
+    support_radius_m: 0.04

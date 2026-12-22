@@ -1,6 +1,7 @@
 """Open a flat world and spawn the current rover, without activating motion."""
 
 import importlib.util
+import math
 import os
 import shlex
 import signal
@@ -11,6 +12,7 @@ from xml.etree import ElementTree as ET
 
 import xacro
 import yaml
+from ament_index_python.packages import get_package_prefix
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument, EmitEvent, ExecuteProcess, LogInfo,
@@ -123,6 +125,22 @@ def launch_rover(context):
     description = xacro.process_file(
         str(rover_dir / "models/test_diff_drive_xacro.urdf"), mappings=mappings,
     ).toxml()
+    response = LaunchConfiguration("experimental_motor_response_tau_s").perform(context)
+    if response != "off":
+        tau = float(response)
+        if not math.isfinite(tau) or tau < 0:
+            raise ValueError("Experimental motor response tau must be finite and >= 0")
+        robot = ET.fromstring(description)
+        gazebo = ET.SubElement(robot, "gazebo")
+        library = Path(get_package_prefix("rover_sim_response"))/"lib/librover_sim_response.so"
+        if not library.is_file():
+            raise ValueError("Build rover_sim_response before enabling the experiment")
+        plugin = ET.SubElement(gazebo, "plugin", filename=str(library),
+                               name="rover_sim_response::FirstOrderVelocity")
+        ET.SubElement(plugin, "response_tau_s").text = str(tau)
+        order = int(LaunchConfiguration("experimental_motor_response_order").perform(context))
+        ET.SubElement(plugin, "response_order").text = str(order)
+        description = ET.tostring(robot, encoding="unicode")
     temporary_controllers = None
     if LaunchConfiguration("localization_odometry").perform(context) == "true":
         # Derive a launch-local override from the authoritative drivetrain file.
@@ -141,7 +159,10 @@ def launch_rover(context):
             raise ValueError("Expected one Gazebo controller parameter file in the model")
         parameters[0].text = str(target)
         description = ET.tostring(robot, encoding="unicode")
-    world = rover_dir / "worlds/rover_flat.sdf"
+    world = Path(LaunchConfiguration("world").perform(context)).expanduser().resolve()
+    scene_worlds = ET.parse(world).getroot().findall("world")
+    if len(scene_worlds) != 1 or scene_worlds[0].get("name") != "rover_flat":
+        raise ValueError("World must retain rover_flat for the existing spawn/sensor contract")
     temporary_world = None
     renderer = os.environ.get("GZ_RENDER_ENGINE", "ogre")
     render_args = ["--render-engine", renderer]
@@ -186,6 +207,9 @@ def launch_rover(context):
         parameters=[{
             "robot_description": ParameterValue(description, value_type=str),
             "use_sim_time": True,
+            # Match joint updates; keep acquisition-time wheel TF within the
+            # perception node's 50 ms wall-time wait under normal simulation load.
+            "publish_frequency": 100.0,
         }],
         output="screen",
     )
@@ -204,7 +228,7 @@ def launch_rover(context):
         name="spawn_rover",
         arguments=[
             "-world", "rover_flat", "-topic", "/robot_description",
-            "-name", "tracked_rover", "-z", "0.030",
+            "-name", "tracked_rover", "-z", str(_model.nominal_spawn_height(description)),
         ],
         output="screen",
     )
@@ -323,6 +347,14 @@ def launch_rover(context):
 def generate_launch_description():
     rover_dir = Path(__file__).resolve().parents[2]
     return LaunchDescription([
+        DeclareLaunchArgument("experimental_motor_response_order", default_value="1", choices=["1", "2"],
+                              description="TEST ONLY response poles; tau is seconds per pole."),
+        DeclareLaunchArgument(
+            "experimental_motor_response_tau_s", default_value="off",
+            description="TEST ONLY uncalibrated actuator lag in seconds; off=stock, 0=instrumented stock.",
+        ),
+        DeclareLaunchArgument("world", default_value=str(rover_dir / "worlds/rover_flat.sdf"),
+                              description="Additive scene override; world name must remain rover_flat."),
         DeclareLaunchArgument(
             "localization_odometry", default_value="false", choices=["true", "false"],
             description="Localization owns canonical TF; keep independent wheel_odom messages without wheel TF.",

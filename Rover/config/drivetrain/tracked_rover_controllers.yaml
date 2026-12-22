@@ -13,7 +13,7 @@
     use_sim_time: true
     left_wheel_names: [left_wheel_joint]
     right_wheel_names: [right_wheel_joint]
-    wheel_separation: 0.094 # 70 mm body + two 2 mm gaps + one 20 mm track width
+    wheel_separation: 0.109 # 85 mm body + two 2 mm gaps + one 20 mm track width
     wheel_radius: 0.0275
     base_frame_id: base_link
     odom_frame_id: odom

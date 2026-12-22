@@ -1,0 +1,41 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>rover_perception</name>
+  <version>0.1.0</version>
+  <description>Model-derived LiDAR terrain classification, conservative rolling costmap and passive perception health.</description>
+  <maintainer email="adsath8@gmail.com">AdityaSath</maintainer>
+  <license>Proprietary</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>rcl_interfaces</depend>
+  <depend>sensor_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>diagnostic_msgs</depend>
+  <depend>tf2_ros</depend>
+  <depend>eigen</depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>xacro</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>visualization_msgs</exec_depend>
+  <!-- Optional F inspection tool, not required to run perception. -->
+  <test_depend>rviz2</test_depend>
+  <depend>nav2_costmap_2d</depend>
+  <depend>lifecycle_msgs</depend>
+  <exec_depend>nav2_lifecycle_manager</exec_depend>
+  <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>ament_cmake_pytest</test_depend>
+  <test_depend>rclpy</test_depend>
+  <test_depend>ament_index_python</test_depend>
+  <test_depend>tf2_msgs</test_depend>
+  <test_depend>rosgraph_msgs</test_depend>
+  <test_depend>nav_msgs</test_depend>
+  <test_depend>geometry_msgs</test_depend>
+  <test_depend>python3-scipy</test_depend>
+  <test_depend>python3-psutil</test_depend>
+  <test_depend>python3-matplotlib</test_depend>
+  <test_depend>rosbag2_py</test_depend>
+  <test_depend>ros2bag</test_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

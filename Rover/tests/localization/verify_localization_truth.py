@@ -13,6 +13,7 @@ Use --scenario/--scene/--seed for the G2 short suite. No long-run acceptance.
 import argparse
 from collections import Counter
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -463,9 +464,12 @@ def main():
         pose = body.find("pose")
         assert pose is None or (pose.get("relative_to", "__model__") in ("", "__model__") and
                                 all(float(v) == 0 for v in pose.text.split())), "nonidentity model/body transform"
+        model_spec = importlib.util.spec_from_file_location("truth_rover_model", ROVER/"launch/robot_model.py")
+        model_module = importlib.util.module_from_spec(model_spec)
+        model_spec.loader.exec_module(model_module)
         result["model_body_audit"] = dict(canonical_link=canonical_link,
                                           model_T_base_link="identity in expanded SDF",
-                                          spawn_world_xyz_m=[0, 0, .030])
+                                          spawn_world_xyz_m=[0, 0, model_module.nominal_spawn_height(description[-1])])
         for world in (folder/"tmp").glob("rover-sensors-*/rover_flat.sdf"):
             shutil.copyfile(world, folder/"world-used.sdf")
         assert (folder/"world-used.sdf").is_file()

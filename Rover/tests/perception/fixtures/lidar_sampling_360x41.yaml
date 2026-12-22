@@ -1,0 +1,29 @@
+# Test-only scan candidate. Not the physical Unitree L1 pattern or a default.
+# See docs/rover_docs/perception_detection_diagnosis.md for measured limitations.
+enabled: false
+housing:
+  height_m: 0.02
+  mass_kg: 0.03
+  radius_m: 0.015
+mount:
+  pitch_rad: 0.0
+  roll_rad: 0.0
+  x_m: 0.075
+  y_m: 0.0
+  yaw_rad: 0.0
+  z_m: 0.0425
+scan:
+  horizontal_max_rad: 3.141592653589793
+  horizontal_min_rad: -3.141592653589793
+  horizontal_samples: 360
+  noise_stddev_m: 0.0
+  range_max_m: 20.0
+  range_min_m: 0.05
+  update_rate_hz: 11.0
+  vertical_max_rad: 0.7853981633974483
+  vertical_min_rad: -0.7853981633974483
+  vertical_samples: 41
+stand:
+  height_m: 0.03
+  mass_kg: 0.01
+  radius_m: 0.004

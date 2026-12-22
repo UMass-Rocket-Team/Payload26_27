@@ -402,7 +402,8 @@ def main():
         result["controller_parameters"] = params("diff_drive_controller", keys)
         cp = result["controller_parameters"]
         assert cp["left_wheel_names"] == ["left_wheel_joint"] and cp["right_wheel_names"] == ["right_wheel_joint"]
-        assert cp["wheel_radius"] == .0275 and cp["wheel_separation"] == .094
+        expected = yaml.safe_load((ROVER/"config/drivetrain/tracked_rover_controllers.yaml").read_text())["/**/diff_drive_controller"]["ros__parameters"]
+        assert cp["wheel_radius"] == expected["wheel_radius"] and cp["wheel_separation"] == expected["wheel_separation"]
         assert cp["position_feedback"] and not cp["open_loop"] and cp["publish_rate"] == 50.
         assert cp["enable_odom_tf"] == (args.scenario == "standalone")
         assert cp["odom_frame_id"] == ("odom" if args.scenario == "standalone" else "wheel_odom")

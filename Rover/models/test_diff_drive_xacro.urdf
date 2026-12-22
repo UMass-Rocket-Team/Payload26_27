@@ -15,20 +15,25 @@
   <xacro:include filename="sensors/imu_mount.xacro"/>
   <xacro:include filename="sensors/imu_sensor.xacro"/>
 
-  <!-- Placeholder dimensions and masses: see docs/rover_docs/tracked_model.md. -->
-  <xacro:property name="body_length" value="0.200"/>
-  <xacro:property name="body_width" value="0.070"/>
-  <xacro:property name="body_height" value="0.035"/>
+  <!-- Design-team body/contact dimensions, December 16, 2026. Remaining
+       track dimensions, clearance and masses are simulation placeholders:
+       see docs/rover_docs/tracked_model.md. -->
+  <xacro:property name="body_length" value="0.225"/>
+  <xacro:property name="body_width" value="0.085"/>
+  <xacro:property name="body_height" value="0.085"/>
   <xacro:property name="body_mass" value="0.500"/>
-  <xacro:property name="track_length" value="0.240"/>
+  <xacro:property name="track_contact_length" value="0.150"/>
   <xacro:property name="track_height" value="0.055"/>
+  <xacro:property name="track_length" value="${track_contact_length + track_height}"/>
   <xacro:property name="track_width" value="0.020"/>
   <xacro:property name="track_gap" value="0.002"/>
+  <xacro:property name="ground_clearance" value="0.010"/>
   <xacro:property name="track_mass" value="0.050"/>
   <xacro:property name="roller_mass" value="0.025"/>
   <xacro:property name="roller_radius" value="${track_height / 2}"/>
-  <xacro:property name="roller_x" value="${(track_length - track_height) / 2}"/>
+  <xacro:property name="roller_x" value="${track_contact_length / 2}"/>
   <xacro:property name="track_y" value="${body_width / 2 + track_gap + track_width / 2}"/>
+  <xacro:property name="track_z" value="${roller_radius - body_height / 2 - ground_clearance}"/>
 
   <material name="orange"><color rgba="0.8 0.4 0.0 1"/></material>
   <material name="rubber"><color rgba="0.08 0.08 0.08 1"/></material>
@@ -44,7 +49,8 @@
     </inertial>
   </xacro:macro>
 
-  <!-- Body frame at the chassis center; spawn at z=0.030 m above a flat floor. -->
+  <!-- Body frame at the chassis center. Launch derives floor-safe spawn height
+       from the expanded collision geometry, including the lowered tracks. -->
   <link name="base_link"/>
   <joint name="chassis_joint" type="fixed">
     <parent link="base_link"/><child link="chassis"/>
@@ -69,7 +75,7 @@
     <joint name="${side}${suffix}_wheel_joint" type="continuous">
       <parent link="chassis"/>
       <child link="${side}${suffix}_wheel"/>
-      <origin xyz="${-roller_x if rear else roller_x} ${sign * track_y} 0"/>
+      <origin xyz="${-roller_x if rear else roller_x} ${sign * track_y} ${track_z}"/>
       <axis xyz="0 1 0"/>
       <dynamics damping="0.0001" friction="0.0"/>
     </joint>
@@ -109,7 +115,7 @@
   <xacro:macro name="track" params="side sign">
     <joint name="${side}_track_joint" type="fixed">
       <parent link="chassis"/><child link="${side}_track"/>
-      <origin xyz="0 ${sign * track_y} 0"/>
+      <origin xyz="0 ${sign * track_y} ${track_z}"/>
     </joint>
     <link name="${side}_track">
       <visual>

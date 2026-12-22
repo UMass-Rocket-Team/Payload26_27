@@ -5,28 +5,50 @@ It replaces the previous two-sphere-and-caster demonstration. The filename is
 retained for existing references. This is the current working geometry; the
 roadmap's four independent wheel interfaces describe the earlier concept.
 
-## Dimensions and assumptions
+## Dimensions and assumptions — updated December 16, 2026
 
-| Quantity | Placeholder |
+The software lead identified the supplied design-team body dimensions and
+approximate track contact length as the latest available. The lead approved
+retaining the existing provisional roller diameter, track width, side gaps and
+10 mm chassis clearance, lowering the tracks relative to the taller body, and
+representing contact length by the front/rear roller-center span. See the full
+[terrain perception handoff and implementation record](terrain_perception_handoff.md).
+
+| Quantity | Current simulation value |
 | --- | --- |
-| Chassis length × width × height | 200 × 70 × 35 mm |
-| Each tread length × width × height | 240 × 20 × 55 mm |
+| Chassis length × width × height | 225 × 85 × 85 mm (design-team input) |
+| Nominal track contact span | Approximately 150 mm (design-team input; modeled as roller-center spacing) |
+| Each tread envelope length × width × height | 205 × 20 × 55 mm (provisional) |
 | Chassis-to-tread gap, each side | 2 mm |
-| Overall length × width × height | Approximately 240 × 114 × 55 mm (hub markers add 1.2 mm to width) |
-| Track center-to-center separation | 94 mm |
+| Overall envelope without sensors | 225 × 129 × 95 mm (hub markers add 1.2 mm to width) |
+| Track center-to-center separation | 109 mm |
 | Contact roller radius | 27.5 mm |
-| Front-to-rear roller center distance | 185 mm |
-| Chassis ground clearance on a level floor | 10 mm |
+| Front-to-rear roller center distance | 150 mm |
+| Track/roller center Z relative to body center | -25 mm |
+| Chassis ground clearance on a level floor | 10 mm (provisional, not hardware capability) |
 | Mass | 0.7 kg total: 0.5 kg body, 0.05 kg per track assembly, 0.025 kg per roller |
 
-The treads extend 20 mm beyond each end of the chassis and 10 mm above and below
-it. Masses are estimates, not measurements. Box and cylinder inertia formulas
+The tread envelopes end 10 mm inside each chassis end and extend 10 mm below
+the chassis bottom. Their center height is derived from body height, roller
+radius and provisional ground clearance. Masses are estimates, not measurements.
+The supplied contact area of approximately 4,000 has unconfirmed units and
+total/per-track meaning; it is not used to infer track width or clearance.
+Box and cylinder inertia formulas
 replace the old demonstration values; tread assembly inertia uses a bounding-box
 approximation. The chassis and tracks are centered on the same height.
 
 The body frame, `base_link`, is at the chassis center, with +X forward, +Y left,
-and +Z up. Spawn the model at **z = 0.030 m** on a floor at z = 0. It should settle
-with `base_link` about 0.0275 m above the floor. Positions in the Xacro are meters.
+and +Z up. Launch derives spawn height from the expanded model's lowest nominal
+collision surface plus a 2.5 mm drop. The current model spawns at **z = 0.055 m**
+on a floor at z = 0 and should settle with `base_link` about **0.0525 m** above
+the floor. This calculation uses zero nominal joint angles and supported URDF
+box/cylinder/sphere collisions; it fails for unsupported geometry. It is launch
+placement, not a runtime perception ground reference. Positions in the Xacro are meters.
+
+The existing LiDAR stand bottom in `Rover/config/sensors/lidar.yaml` is at the new
+chassis top, z = 0.0425 m. Its sensor center is (0.075, 0, 0.0825) m in base_link.
+With the default mount, the housing top is about 145 mm above level ground.
+Localization continues deriving extrinsics from the expanded model.
 
 ## Two side drives, approximated by rollers
 
@@ -52,8 +74,8 @@ floor. Wheel odometry will differ from actual movement when rollers slip.
 
 `gz_ros2_control` handles the two commanded joints and reads the two passive joints.
 `Rover/config/drivetrain/tracked_rover_controllers.yaml` configures the drivetrain and joint
-state broadcaster. It uses the actual 27.5 mm roller radius and 94 mm separation,
-instead of the old installed demo's much larger dimensions. Its body velocity
+state broadcaster. It uses the model's 27.5 mm roller radius and updated 109 mm
+separation. Its body velocity
 input is `/diff_drive_controller/cmd_vel` (`geometry_msgs/msg/TwistStamped`)
 without a namespace. The controller timeout is 0.5 seconds.
 
@@ -84,7 +106,8 @@ bash /workspaces/Payload26_27/Rover/scripts/start_rover.sh
 
 The script uses `Rover/launch/simulation/view_rover_launch.py` to open the repository's flat
 world, publish the current robot description, bridge simulation time, and spawn
-the rover at z = 0.030 m. It reads the current Xacro on every run. Press Ctrl+C
+the rover at the model-derived height (currently z = 0.055 m). It reads the current
+Xacro on every run. Press Ctrl+C
 to stop the launched processes before rerunning. Close earlier manual Gazebo
 and robot-state-publisher sessions before starting it.
 
@@ -95,7 +118,8 @@ The script does not activate drivetrain controllers or publish movement commands
 
 Edit the named properties at the top of the Xacro. Roller locations, tread end
 positions, joint offsets, and inertias are derived from these dimensions. Keep
-`track_length > track_height` and use positive dimensions and masses. If changing
+`track_contact_length > 0` and use positive dimensions and masses. Overall track
+length is `track_contact_length + track_height`. If changing
 `body_width`, `track_gap`, `track_width`, or `track_height`, also update the YAML:
 
 ```text
@@ -103,11 +127,14 @@ wheel_radius     = track_height / 2
 wheel_separation = body_width + 2 * track_gap + track_width
 ```
 
-Changing dimensions may also require a different spawn height and contact tuning.
+Spawn height follows nominal collision geometry automatically. When changing
+body height, also adjust the existing LiDAR stand-bottom configuration to the
+new chassis top. Physical contact tuning and hardware clearance remain separate.
 
 ## Validation — November 5, 2026
 
-Checked in the existing ARM64 ROS Jazzy development image using Gazebo Sim 8.15.0:
+Historical checks for the previous 200 x 70 x 35 mm body and 185 mm roller span,
+in the ARM64 ROS Jazzy development image using Gazebo Sim 8.15.0:
 
 - Xacro expansion and Gazebo SDF schema validation passed.
 - Geometry, total mass, controller radius/separation, two commanded interfaces,
@@ -131,3 +158,22 @@ The committed startup launch was also checked in headless Gazebo for two
 consecutive runs: each run created exactly one rover on the flat ground, and
 all managed processes exited on launch shutdown. The documented launch-file
 invocation and shell syntax passed. GUI rendering still needs a desktop check.
+
+
+## Validation — December 16, 2026
+
+The updated design-team body and approved provisional track placement pass
+sensor-disabled/enabled SDF validation, the three-package build, 66 colcon tests
+and 108 sensor/localization/geometry unit tests (11 opt-in lifecycle skips in
+that unit invocation). Short headless smoke and forward/reverse/both-turn
+maneuvers pass with existing C&C/localization. Gazebo's settled body height is
+0.052499996 m, consistent with the nominal 52.5 mm support offset.
+
+The separately executed graphical lifecycle suite is **10 passed, 1 failed**:
+early C&C GUI shutdown required SIGKILL. This matches the previously accepted
+intermittent startup-shutdown symptom; one isolated old-source diagnostic passed,
+which does not resolve intermittency or establish geometry causality. Startup
+IMU/wheel timing gaps remain recorded. This is not an all-green GUI, hardware,
+mission or localization-accuracy acceptance. See the full
+[perception implementation record](terrain_perception_handoff.md) for commands,
+measurements, retained failure logs, limitations and the revised Component A plan.
