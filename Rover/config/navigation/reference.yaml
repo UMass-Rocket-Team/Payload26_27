@@ -1,0 +1,13 @@
+# Component A internal library settings, SI units; no node starts on loading.
+odom_frame: odom
+body_frame: base_link
+max_pose_age_s: 0.3
+max_receipt_age_s: 0.3
+stationary_linear_mps: 0.01
+stationary_angular_radps: 0.03
+stationary_dwell_s: 0.2
+# Numerical validation tolerances, not physical localization acceptance limits.
+quaternion_norm_tolerance: 0.000001
+min_heading_projection: 0.000001
+tf_position_tolerance_m: 0.000001
+tf_angle_tolerance_rad: 0.000001

@@ -1,0 +1,17 @@
+cmake_minimum_required(VERSION 3.16)
+project(rover_navigation)
+find_package(ament_cmake REQUIRED)
+find_package(ament_cmake_python REQUIRED)
+ament_python_install_package(${PROJECT_NAME} PACKAGE_DIR python)
+get_filename_component(ROVER_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+install(DIRECTORY "${ROVER_ROOT}/config/navigation/"
+  DESTINATION share/${PROJECT_NAME}/config)
+if(BUILD_TESTING)
+  find_package(ament_cmake_pytest REQUIRED)
+  set(NAVIGATION_PYTHON_PATH "${CMAKE_CURRENT_BINARY_DIR}/ament_cmake_python/${PROJECT_NAME}")
+  foreach(name reference reference_ros)
+    ament_add_pytest_test(test_${name} "${ROVER_ROOT}/tests/navigation/test_${name}.py"
+      APPEND_ENV PYTHONPATH=${NAVIGATION_PYTHON_PATH})
+  endforeach()
+endif()
+ament_package()
