@@ -1,14 +1,27 @@
 # Terrain perception — fresh-agent handoff
 
-Checkpoint: **Component F infrastructure and initial validation implemented;
-stop for lead review of unmet detection/clearing gates.** No production support,
-threshold, clearing, localization or C&C policy was changed. Read the F report
-and latest shared-record checkpoint; F is not fully accepted.
+**Next focused task:** [Simulated motor response and 100 Hz IMU](simulation_motor_response_handoff.md).
+The latest user direction is to investigate sustained physical acceleration
+instead of assuming a permanent 1,000 Hz IMU is necessary. That handoff contains
+the prior gradual-ramp evidence, implementation boundaries and staged tests.
+Motor-response implementation has not started; the latest task was documentation.
+
+Latest checkpoint: **Detection cause isolated; test-only 360x41 scan candidate
+improved coverage and passed the scripted native route. Sensor defaults remain unchanged.**
+Read [the diagnosis](perception_detection_diagnosis.md) first. The candidate
+confirmed 10/10 targets at least once at 100 Hz IMU, with 9/9 route checkpoints
+and HEALTHY-only active-window reports. Small-object misses, GPU edge errors and
+1.139 m canonical-pose error remain. A separate stock-LiDAR/1,000 Hz IMU diagnostic
+reduced peak pose error to 0.243 m; it is not adopted. Reject the 50 mm voxel
+candidate. Original 18.3 m /8-of-10 failed recordings remain preserved. No
+navigation/safety acceptance; the perception build now defaults to optimization.
 
 ## Read first
 
 1. This file for the restart checkpoint.
-2. [Component F report](perception_component_f_report.md) for current results/flags;
+2. [Detection diagnosis and tested candidates](perception_detection_diagnosis.md);
+   [original lawnmower follow-up report](perception_lawnmower_report.md);
+   [Component F report](perception_component_f_report.md) for current results/flags;
    [experiment commands](../../Rover/tests/perception/README.md);
    [Component E report](perception_component_e_report.md) for health history;
    [Component D report](perception_component_d_report.md) for the conservative map.
@@ -36,8 +49,9 @@ and latest shared-record checkpoint; F is not fully accepted.
 ## Workspace and current state
 
 - Host: `/home/adi-sath/Payload26_27`; ROS workspace: `Rover/`.
-- HEAD verified: **`e7f289d`**, `Feat perception testing and other features`.
-  A–C and approach work are committed there; D, E, F and these handoffs are uncommitted.
+- HEAD verified: **`b063020`**, `Feat additional testing`.
+  Earlier A–F work is committed there; the new lawnmower fixtures/reports are
+  uncommitted. Check current status before editing.
   Check `git status` before editing; preserve all existing changes.
 - Existing Docker container: **`7568f46f9e2f`**, `thirsty_easley`, verified
   **exited** at handoff. It mounts the checkout at `/workspaces/Payload26_27`.
@@ -254,6 +268,60 @@ and latest shared-record checkpoint; F is not fully accepted.
   or add automatic stopping without direction. F has a reviewable checkpoint,
   not full milestone acceptance. No commits/pushes made.
 
+## Latest lawnmower follow-up — December 21, 2026
+
+- User requested a complete lawnmower movement/detection test. New test-only
+  `lawnmower_scenario.py`, `lawnmower_command_source.py`, `score_lawnmower.py`,
+  `test_lawnmower_scenario.py`; generator/runner support stage/scenario `lawnmower`.
+  No production C++, sensors, localization/controller config or clearing change.
+- Nominal route: three alternating 2.4 m lanes at 0.8 m spacing, four 90-degree
+  turns/two lane changes, ten targets beside the intended collision-free path.
+  Test prefix remains uninstalled and uses the existing source/gateway. No
+  truth/perception steering input or obstacle avoidance/planner.
+- `run-1`: timed turns under-rotated, failed native path. `run-2`: first feedback
+  fixture was stopped for endpoint chasing, clean shutdown. `run-3`: corrected
+  XY feedback completed but physical path failed, canonical XY error up to
+  3.488 m. All recordings remain intact.
+- `run-4`: final **112.135 s** full script, **9.345 m** native travel, timed legs
+  with canonical-odom heading hold (`--lawnmower-heading-script`). Only **4/9**
+  native settled checkpoints met 0.25 m/0.25 rad limits; max errors **.801 m /
+  27.1 deg**. **199** conservative footprint-overlap pose samples; no contact
+  force recording, no collision-free/avoidance acceptance.
+- Critical: fixed-initial-alignment canonical/native disagreement up to
+  **18.308 m XY / .533 rad (30.55 deg)**; direct final disagreement ~17.4 m.
+  Exact localization/TF cause unresolved. Do not tune localization or replace
+  sensing/backend without direction. Native truth stays offline only.
+- Final run **8/10** targets confirmed at least once (six first during movement,
+  two at initial settle). The **20 mm pebble** and **formerly hidden 150 mm box**
+  never confirmed. The latter still missed in 61 geometrically visible <=1 m
+  observations; fully hidden periods are excluded. Visibility is a sampled
+  static-geometry/FOV oracle, not beam availability or rover self-occlusion.
+- 65,424/65,424 checked confirmed target-point observations match subsequent
+  estimated-frame maps within 500 ms. Old occupancy can match. This does **not**
+  validate per-cloud deposition or world accuracy: pose itself is badly wrong.
+  Prior immediate-map gate remains failed. Clearing stays disabled.
+- Script interval: 1,234 raw/results, 1,233 valid and one acquisition-TF reject,
+  no unpaired raw/result observer stamps. Health includes faults; not always
+  healthy. RTF .889 with debug+bag enabled, not a paired/Pi benchmark.
+- Fresh perception build/regression: **91 reported tests, zero errors/failures/
+  skips**. Consolidated workspace XML totals 170 with older other-package
+  results; do not call that a new full-workspace run. Fixture+F oracle direct
+  checks: 8 passed. No Docker rebuild/dependency installation needed.
+- Evidence: ignored `Rover/artifacts/perception/lawnmower/run-{1,2,3,4}/`, root
+  `lawnmower-*.log`. Main final files: `lawnmower-summary.json`,
+  `lawnmower-events.json`, `route-execution.json`, `lawnmower-results.png`,
+  native/canonical pose traces, full CDRs and bag. Final archive 373.9 MiB,
+  158,060 messages; playback not repeated in this follow-up. Source/evidence
+  manifest, environment/binary hashes and current perception XML are retained.
+- Reproduce with a new folder, inside sourced Rover container:
+  `python3 tests/perception/run_validation.py --stage lawnmower --scenario lawnmower --lawnmower-heading-script --bag --output artifacts/perception/lawnmower/new-run`,
+  then `python3 tests/perception/score_lawnmower.py artifacts/perception/lawnmower/new-run`.
+- Next review priority: diagnose canonical-pose divergence before trusting maps
+  or odom-driven navigation, then visible near-field sensing/support misses.
+  This request did not authorize autonomous planning, automatic safety stopping,
+  requirement relaxation, localization tuning or clearing redesign. Container
+  restored to original stopped state; no commit/push.
+
 ## Restart commands
 
 Host: start the existing container only if needed, then enter its ROS workspace:
@@ -280,3 +348,35 @@ Use new output folders and run live probes serially. Preserve canonical
 `rover_body_odometry` ownership of `/odom` and `odom→base_link`, and the sole
 gateway publisher to `/diff_drive_controller/cmd_vel`. Ground truth stays
 test-only/offline. Restore a container you started to its original stopped state.
+
+## Detection diagnosis closeout — December 21, 2026
+
+- Full report: [detection diagnosis](perception_detection_diagnosis.md).
+  Additive helpers: `diagnose_detection.py`, `score_sampling.py`, `sampling`
+  world, input-copy flags and debug-off scoring. Sources remain test-only.
+- 360x41 profile: `tests/perception/fixtures/lidar_sampling_360x41.yaml`.
+  Reproduce with `run_validation.py --stage lawnmower --scenario lawnmower
+  --lawnmower-heading-script --no-debug-clouds --lidar-config
+  tests/perception/fixtures/lidar_sampling_360x41.yaml --output NEW_FOLDER`,
+  then `score_lawnmower.py NEW_FOLDER`. Run inside the sourced container's Rover/.
+- It confirms all ten objects at least once; visible near-field cube/sphere
+  confirmations improve to 617/617 and 311/311. Pebble remains 28/203, block
+  347/489. All 1,237 observed acquisition stamps valid; all active-window health
+  reports healthy. Native checkpoints 9/9; canonical error still 1.139 m.
+- Larger scan profiles failed freshness. A 50 mm scan/map voxel candidate diverged
+  to 33.17 km and is rejected. Preserve all failures. Diagnostic health cannot
+  establish position accuracy.
+- Separate 1,000 Hz IMU/stock LiDAR run: 9/9 checkpoints, peak XY error 0.243 m,
+  one TF rejection and degraded intervals. It does not fix stock scan coverage.
+  Same-input inertial sampling study: instantaneous 100 Hz phases peak 2.396–15.732 m;
+  ten-sample body-axis means at 100 Hz peak 2.673 mm, full-rate peak 0.252 mm.
+  This is offline kinematics with native orientation, not an estimator replay
+  or a runtime fix. Consider a defined acquisition/averaging contract only after
+  review; production remains 100 Hz. Combined dense-scan/1,000 Hz not tested.
+- Perception CMake defaults to RelWithDebInfo when unset; explicit Debug honored.
+  Fresh control/localization/perception regression: 174 reported tests, no
+  failures/errors/skips. Point-LIO has no registered suite. No Docker rebuild.
+- Local ignored evidence: `artifacts/perception/diagnosis/`, including configs,
+  full events, bags, failed runs, plots and manifests. Sensor/classifier/
+  localization/clearing defaults remain unchanged. Do not promote the candidates
+  or claim range, immediate-map deposition, hardware or stopping acceptance.

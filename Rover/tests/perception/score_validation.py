@@ -39,7 +39,8 @@ def score(folder):
     scans={int(k):v for k,v in read('scan-results.json').items()}
     truth,bounds=interpolator(read('native-scene-poses.json'))
     canonical,odom_bounds=interpolator(read('odometry.json'))
-    description=model.robot_description(ROVER/'config/sensors/imu.yaml',folder/'lidar.yaml')
+    imu=folder/'imu.yaml'
+    description=model.robot_description(imu if imu.exists() else ROVER/'config/sensors/imu.yaml',folder/'lidar.yaml')
     joints={j.find('child').get('link'):j for j in ET.fromstring(description).findall('joint')}
     calibration=load(ROVER/'launch/localization/calibration.py','f_scoring_calibration')
     sensor=calibration._base_to_sensor(joints,'lidar_link')

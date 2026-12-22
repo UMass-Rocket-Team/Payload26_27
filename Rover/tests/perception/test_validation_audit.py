@@ -4,6 +4,7 @@ import pytest
 from validation_metrics import matches
 from score_validation import interpolator
 from validation_world import build
+from diagnose_detection import support_failure
 
 
 def test_collision_match_rotation_sphere_and_floor_ambiguity():
@@ -24,8 +25,10 @@ def test_native_pose_interpolation_preserves_timestamp_and_deduplicates():
     with pytest.raises(ValueError):pose(3_000_000_000)
 
 
-def test_known_world_has_no_sensor_truth_or_spawn_override():
-    tree,manifest=build('mixed',1.)
+@pytest.mark.parametrize('stage',['mixed','sampling'])
+@pytest.mark.parametrize('phase',[0.,1.])
+def test_known_world_has_no_sensor_truth_or_spawn_override(stage,phase):
+    tree,manifest=build(stage,phase)
     world=tree.getroot().find('world')
     assert world.get('name')=='rover_flat'
     assert len(world.findall('model'))==len(manifest['objects'])+1
@@ -36,3 +39,18 @@ def test_known_world_has_no_sensor_truth_or_spawn_override():
         model=world.find(f"model[@name='f_{entry['name']}']")
         assert model.find('link/collision/geometry')[0].tag==entry['shape']
     assert {'sphere','box'}=={e['shape'] for e in manifest['objects']}
+
+
+def test_diagnosis_distinguishes_low_hits_from_isolated_and_spaced_hits():
+    points=np.array([[0,0,.02],[.06,0,.02],[0,0,.01]])
+    candidate=np.array([True,True,False])
+    target=np.array([True,False,False])
+    reason,distance=support_failure(points,candidate,target)
+    assert reason=='neighbors_beyond_40mm'
+    assert distance==pytest.approx(.06)
+    assert support_failure(points,candidate,np.array([False,False,True]))[0]=='no_point_above_15mm'
+    # Duplicate coordinates do not provide the independent support C requires.
+    assert support_failure(np.array([[0,0,.02]]*2),np.ones(2,dtype=bool),np.ones(2,dtype=bool))[0]=='isolated_candidate'
+    # A candidate on a neighboring region still supplies real spatial support.
+    points[1,0]=.03
+    assert support_failure(points,candidate,target)[0]=='supported_candidate'

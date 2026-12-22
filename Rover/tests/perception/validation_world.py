@@ -20,6 +20,23 @@ def box(name, distance, bearing, height, width, phase):
 
 
 def targets(stage='mixed', phase_deg=0.):
+    if stage == 'sampling':
+        # Isolated placements: two pebble caps, low block, and 150/300 mm boxes.
+        # Distinct bearings prevent target-to-target occlusion at the origin.
+        boxes = [box(f'sampling_h{h}_d{d}', d, a, h/1000, w/1000, phase_deg)
+                 for h,w,d,a in [(80,80,.5,0),(40,80,.75,50),
+                                (150,150,1,-60),(150,150,2,-110),
+                                (300,300,3,150),(300,300,5,100)]]
+        for distance, bearing in [(.5,-20),(.75,30)]:
+            angle=math.radians(bearing+phase_deg)
+            boxes.append(dict(name=f'pebble20_d{distance}',shape='sphere',radius=.01,
+                center=[distance*math.cos(angle),distance*math.sin(angle),.01],
+                yaw_rad=angle,role='target'))
+        return boxes
+    if stage == 'lawnmower':
+        from lawnmower_scenario import targets as lawnmower_targets
+        if phase_deg != 0:raise ValueError('The lawnmower route uses fixed world placements')
+        return lawnmower_targets()
     baseline = [box(f'baseline_{d}m', d, a, .3, .3, phase_deg)
                 for d, a in [(.5, -160), (1, 150), (2, -60), (3, -20), (5, 25), (7, 60)]]
     borderline = [box(f'h{h}_w{w}_d{d}', d, a, h/1000, w/1000, phase_deg)
@@ -51,7 +68,7 @@ def landmarks():
 
 
 def build(stage='mixed', phase_deg=0.):
-    if stage not in ('baseline','borderline','mixed') or not math.isfinite(phase_deg):
+    if stage not in ('baseline','borderline','mixed','lawnmower','sampling') or not math.isfinite(phase_deg):
         raise ValueError('Invalid stage or phase')
     tree=ET.parse(ROVER/'worlds/rover_flat.sdf');world=tree.getroot().find('world')
     entries=targets(stage,phase_deg)+landmarks()
@@ -71,8 +88,12 @@ def build(stage='mixed', phase_deg=0.):
                 ET.SubElement(material,'ambient').text=color
                 ET.SubElement(material,'diffuse').text=color
     ET.indent(tree,space='  ')
-    return tree,dict(stage=stage,phase_deg=phase_deg,world_frame='world',objects=entries,
-                     note='Known static collision geometry. Offline oracle only; scans are repeated observations of each placement.')
+    manifest=dict(stage=stage,phase_deg=phase_deg,world_frame='world',objects=entries,
+                  note='Known static collision geometry. Offline oracle only; scans are repeated observations of each placement.')
+    if stage=='lawnmower':
+        from lawnmower_scenario import route
+        manifest['route']=route()
+    return tree,manifest
 
 
 def write(path,stage='mixed',phase_deg=0.):
@@ -84,6 +105,6 @@ def write(path,stage='mixed',phase_deg=0.):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output',type=Path)
-    parser.add_argument('--stage',choices=['baseline','borderline','mixed'],default='mixed')
+    parser.add_argument('--stage',choices=['baseline','borderline','mixed','lawnmower','sampling'],default='mixed')
     parser.add_argument('--phase-deg',type=float,default=0.)
     args=parser.parse_args();write(args.output,args.stage,args.phase_deg)

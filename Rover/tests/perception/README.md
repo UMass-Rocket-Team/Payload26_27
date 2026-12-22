@@ -130,3 +130,106 @@ clock reset, invalid observation, retention/eviction and unsafe pass-over tests
 remain in `test_health_ros.py` and `test_costmap_ros.py`. The latter explicitly
 preserves the unresolved clearing limitation; do not enable clearing to make
 physical removal look successful.
+
+## Full lawnmower movement follow-up
+
+The test-only scene has ten targets beside three alternating 2.4 m passes,
+spaced 0.8 m apart, including an occluded pair. It does not put an obstacle
+directly in the commanded route or implement obstacle avoidance. Perception,
+gateway limits, localization, scan pattern and disabled clearing stay unchanged.
+
+```bash
+python3 tests/perception/run_validation.py --stage lawnmower --scenario lawnmower \
+  --lawnmower-heading-script --bag --output artifacts/perception/lawnmower/new-run
+python3 tests/perception/score_lawnmower.py artifacts/perception/lawnmower/new-run
+```
+
+Use a new output folder. The runner isolates DDS/Gazebo and uses the existing
+source/gateway with a test-only launch prefix. The heading-script fixture times
+straight legs with the simulation clock and uses canonical `/odom` only to hold
+headings and finish turns. It reads neither native truth nor perception and is
+not installed as a production controller. `--lawnmower-feedback` instead follows
+lane lines using canonical XY position; its preserved experiment exposed a
+large localization/path error and must not be called a route pass.
+`route-execution.json` retains exact phase boundaries and feedback checkpoints.
+Native truth is used **offline** to check that the rover actually traced the
+route: nine settled checkpoints, 0.25 m XY and 0.25 rad yaw tolerances. Collection
+completion alone does not mean the physical route passed these checks.
+
+`lawnmower-summary.json` reports actual path length, conservative padded-footprint
+clearance, first detection, visible near-field confirmation counts, pipeline
+rejections, and subsequent map representation. `lawnmower-events.json` keeps
+every observed raw-stamp/target outcome. `lawnmower-results.png` shows the full
+trajectory and detection timeline. Near field means <=1 m from the model-derived
+padded footprint; this is not the earlier front-only approach distance.
+
+The visibility oracle samples box/sphere surfaces against known static geometry
+and the sensor's nominal FOV/range, independently of whether a scan beam hit.
+Occluded periods are excluded from visible-miss denominators. This sampled
+geometric oracle is not renderer object-ID labeling or a beam-intersection proof.
+Repeated scans/encounters are not independent placement trials. Subsequent map
+matches can reflect earlier occupancy, not necessarily that cloud's deposition.
+
+Without `--lawnmower-feedback`, the fixture issues simulation-time requests only.
+The original timed attempt under-rotated and drifted; it is retained as a failed
+route, not a complete-pattern pass. An earlier point-chasing feedback attempt
+was stopped and retained separately. The subsequent lane-following attempt
+finished its script but failed the native-route check, with substantial XY
+localization disagreement. See the lawnmower report for all attempts.
+
+Inspect an archived run after stopping live simulations:
+
+```bash
+ROS_DOMAIN_ID=228 ros2 bag play artifacts/perception/lawnmower/new-run/bag
+ROS_DOMAIN_ID=228 rviz2 -d config/perception/validation.rviz \
+  --ros-args -p use_sim_time:=true
+```
+
+No command topics are recorded or played. This is inspection playback of the
+recorded sensor/TF/odom/diagnostic/map streams, not an algorithm rerun.
+# Detection diagnosis follow-up
+
+`diagnose_detection.py OUTPUT` splits a scored lawnmower recording's visible
+near-field misses into absent raw hits, no retained point above 15 mm and
+insufficient distinct support. It uses native truth offline only. Run
+`score_lawnmower.py OUTPUT` first to produce the event file. Full category
+streams are needed for the detailed height/support diagnosis.
+
+The `sampling` world has isolated boxes and two 20 mm spheres at fixed bearings.
+Use it for stock/custom sensor comparisons, then score every observed raw stamp:
+
+```bash
+python3 tests/perception/run_validation.py --stage sampling --scenario stationary \
+  --output artifacts/perception/sampling-new
+python3 tests/perception/score_sampling.py artifacts/perception/sampling-new
+```
+
+`--lidar-config FILE`, `--imu-config FILE` and `--localization-sim-params FILE`
+copy test inputs into the output directory; source configuration stays intact.
+The launch derives estimator scan-line count and IMU integration interval from
+the supplied sensor configuration. `--no-debug-clouds` keeps statistics but
+disables optional filtered/category/plane streams. Use `score_sampling.py` for
+debug-off sampling runs; the general F scorer needs category streams.
+`score_lawnmower.py` can score raw/confirmed detection and native trajectory with
+debug off, but cannot attribute missing confirmations to individual categories.
+Bag recording also includes the private enriched and native estimator odometry
+topics for diagnosis; command topics remain excluded.
+
+An unset perception build type now defaults to `RelWithDebInfo`; explicit Debug
+is honored. Debug/unoptimized timings cannot be treated as an optimized runtime
+benchmark. No Docker rebuild is needed for this package build change.
+
+The measured test-only 360x41 candidate is available without changing defaults:
+
+```bash
+python3 tests/perception/run_validation.py --stage lawnmower --scenario lawnmower \
+  --lawnmower-heading-script --no-debug-clouds \
+  --lidar-config tests/perception/fixtures/lidar_sampling_360x41.yaml \
+  --output artifacts/perception/lawnmower-360x41-new
+python3 tests/perception/score_lawnmower.py artifacts/perception/lawnmower-360x41-new
+```
+
+`fixtures/imu_sampling_1000hz.yaml` is a separate diagnostic, supplied through
+`--imu-config`; it is not the production IMU profile. The two candidate profiles
+were tested separately. See the [diagnosis report](../../../docs/rover_docs/perception_detection_diagnosis.md)
+for missed-scan counts, native-route checks and rejected candidates.

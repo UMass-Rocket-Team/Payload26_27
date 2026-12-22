@@ -34,6 +34,7 @@
   <test_depend>geometry_msgs</test_depend>
   <test_depend>python3-scipy</test_depend>
   <test_depend>python3-psutil</test_depend>
+  <test_depend>python3-matplotlib</test_depend>
   <test_depend>rosbag2_py</test_depend>
   <test_depend>ros2bag</test_depend>
   <export><build_type>ament_cmake</build_type></export>

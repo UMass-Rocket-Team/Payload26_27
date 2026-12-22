@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.16)
 project(rover_perception)
+# Point processing has a bounded wall deadline; an unset build type otherwise
+# leaves Eigen's per-point operations unoptimized. Honor explicit Debug builds.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
+endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(ament_cmake REQUIRED)
@@ -46,6 +51,7 @@ if(BUILD_TESTING)
   ament_add_pytest_test(test_ground_geometry "${ROVER_ROOT}/tests/perception/test_ground_geometry.py")
   ament_add_pytest_test(test_footprint_geometry "${ROVER_ROOT}/tests/perception/test_footprint_geometry.py")
   ament_add_pytest_test(test_validation_audit "${ROVER_ROOT}/tests/perception/test_validation_audit.py")
+  ament_add_pytest_test(test_lawnmower_scenario "${ROVER_ROOT}/tests/perception/test_lawnmower_scenario.py")
   ament_add_pytest_test(test_costmap_ros "${ROVER_ROOT}/tests/perception/test_costmap_ros.py" TIMEOUT 100)
   ament_add_gtest(test_perception_health "${ROVER_ROOT}/tests/perception/test_perception_health.cpp")
   target_link_libraries(test_perception_health perception_health)

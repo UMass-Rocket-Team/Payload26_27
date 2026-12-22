@@ -1,6 +1,7 @@
 """Open a flat world and spawn the current rover, without activating motion."""
 
 import importlib.util
+import math
 import os
 import shlex
 import signal
@@ -11,6 +12,7 @@ from xml.etree import ElementTree as ET
 
 import xacro
 import yaml
+from ament_index_python.packages import get_package_prefix
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument, EmitEvent, ExecuteProcess, LogInfo,
@@ -123,6 +125,20 @@ def launch_rover(context):
     description = xacro.process_file(
         str(rover_dir / "models/test_diff_drive_xacro.urdf"), mappings=mappings,
     ).toxml()
+    response = LaunchConfiguration("experimental_motor_response_tau_s").perform(context)
+    if response != "off":
+        tau = float(response)
+        if not math.isfinite(tau) or tau < 0:
+            raise ValueError("Experimental motor response tau must be finite and >= 0")
+        robot = ET.fromstring(description)
+        gazebo = ET.SubElement(robot, "gazebo")
+        library = Path(get_package_prefix("rover_sim_response"))/"lib/librover_sim_response.so"
+        if not library.is_file():
+            raise ValueError("Build rover_sim_response before enabling the experiment")
+        plugin = ET.SubElement(gazebo, "plugin", filename=str(library),
+                               name="rover_sim_response::FirstOrderVelocity")
+        ET.SubElement(plugin, "response_tau_s").text = str(tau)
+        description = ET.tostring(robot, encoding="unicode")
     temporary_controllers = None
     if LaunchConfiguration("localization_odometry").perform(context) == "true":
         # Derive a launch-local override from the authoritative drivetrain file.
@@ -329,6 +345,10 @@ def launch_rover(context):
 def generate_launch_description():
     rover_dir = Path(__file__).resolve().parents[2]
     return LaunchDescription([
+        DeclareLaunchArgument(
+            "experimental_motor_response_tau_s", default_value="off",
+            description="TEST ONLY uncalibrated actuator lag in seconds; off=stock, 0=instrumented stock.",
+        ),
         DeclareLaunchArgument("world", default_value=str(rover_dir / "worlds/rover_flat.sdf"),
                               description="Additive scene override; world name must remain rover_flat."),
         DeclareLaunchArgument(

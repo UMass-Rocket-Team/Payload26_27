@@ -1,11 +1,35 @@
 # Terrain perception: implementation record and complete design handoff
 
-Updated: December 17, 2026. Repository: Payload26_27; ROS workspace: Rover.
+Updated: December 21, 2026. Repository: Payload26_27; ROS workspace: Rover.
 
 Fresh context: start with [perception_fresh_agent_handoff.md](perception_fresh_agent_handoff.md).
 This shared record remains the complete original design and implementation history.
 
-## Current checkpoint — F validation ready for review
+## Current checkpoint — detection diagnosis and test-only improvement
+
+The user requested investigation of missed obstacles and map-position error.
+Read [the diagnosis](perception_detection_diagnosis.md). Sparse 180x11 sampling
+and missing/isolated above-threshold returns explain the measured detection
+failures. A 360x41 debug-off candidate, retaining 100 Hz IMU and all classifier
+rules, confirmed 10/10 targets at least once and passed 9/9 native route
+checkpoints over 112.475 sim seconds. All active-window health reports were
+HEALTHY; small-object misses and 1.139 m pose error remain. It is test-only.
+A separate 1,000 Hz diagnostic peaked at 0.243 m pose error; production stays at
+100 Hz. A 50 mm voxel trial diverged severely and is rejected. Build optimization
+is now the perception package default; explicit Debug remains available. Fresh
+three-package regression: 174 reported tests, zero errors/failures/skips. Preserve
+all original failures; range, clearing, map-admission and safety gates stay open.
+
+## Previous checkpoint — lawnmower integration failure recorded
+
+The December 21 request authorized a complete scripted lawnmower/detection test.
+Read [the follow-up report](perception_lawnmower_report.md) and latest checkpoint
+below. The final full script detected 8/10 targets, but native route checks
+failed and canonical-pose disagreement reached 18.3 m XY. No production policy
+or localization tuning was changed. Stop for review of pose accuracy and
+near-field coverage before claiming navigation readiness.
+
+## Previous checkpoint — F validation ready for review
 
 The lead's **"now move onto F"** authorizes the approved F work. Additive
 controlled scenes, visualization, offline scoring and resource measurement are
@@ -1694,3 +1718,76 @@ record/replay, not reprocessing or estimator accuracy. `archive-mixed-1/` is the
 preserved earlier archive without optional categories/plane. Final package build
 also passed after the optional dependency declarations. Container restored to
 its original stopped state; source remains uncommitted for review.
+
+
+## Lawn-mower movement and detection follow-up — December 21, 2026
+
+The user requested **"try a complete lawnmower movement test and see if the rover
+can detect ostacles on along the way"**. The [follow-up report](perception_lawnmower_report.md)
+contains per-target results, all four attempts, exact commands and limitations.
+The [test README](../../Rover/tests/perception/README.md#full-lawnmower-movement-follow-up)
+has rerun/archive inspection commands. This checkpoint supersedes current-status
+notes above while preserving the original design/history unchanged.
+
+- Added a test-only scene/route (three 2.4 m lanes at .8 m spacing, four 90-degree
+  turns/two lane changes, ten targets) and offline visibility/footprint/path audit.
+  Intended corridors are conservative-clear; actual native motion is checked.
+- Original timed requests failed because physical turns under-rotated; run-1 is
+  retained. Run-2 was stopped for a point-chasing defect in the test driver;
+  collection and launch shut down cleanly, partial data retained. Run-3 followed
+  fixed lines via canonical position, completed but failed the physical route:
+  XY pose error up to 3.488 m, 3.193 m final checkpoint error, 179 conservative
+  footprint-overlap samples. Its ~74 s last leg also overshot while cross-track
+  feedback tried to converge. Do not report these as full-pattern passes.
+- Run-4 used **timed straight legs with canonical heading hold/turn completion**
+  through a test-only launch prefix and the unchanged source/gateway. It reads
+  no native truth/perception and is not installed as a production controller.
+  Full script **112.135 simulated seconds**, **9.345 m native travel**.
+- Only **4/9** settled native checkpoints met the declared .25 m/.25 rad bounds.
+  Max checkpoint errors **.801 m /27.1 degrees**. There are **199** conservative
+  padded-footprint-overlap pose samples (sphere80 and lane-2 box). No contact
+  forces were recorded, so no proven collision count or avoidance acceptance.
+- Canonical `/odom` vs native truth, using a single fixed initial alignment:
+  max **18.308 m XY /.533 rad (30.55 degrees)**. Direct final pose comparison
+  confirms ~17.4 m XY disagreement. Native body stays essentially level. Exact
+  estimator/TF cause is unresolved; no unrelated localization tuning attempted.
+- **8/10** target placements confirmed at least once: six first during motion,
+  two during initial settle. The 20 mm pebble and formerly hidden 150 mm box
+  never confirmed. Occluded/FOV-excluded periods do not count as visible misses;
+  the formerly hidden box also lacked confirmation in its 61 visible-near-field
+  samples (36 no raw hit, 25 height/support rejection). Pebble: 171 no raw hit,
+  34 height/support rejection. Not unbiased independent trial rates.
+- Visibility is independent sampled static-surface occlusion plus range/FOV,
+  not beam availability/object IDs/rover self-occlusion. Near field means <=1 m
+  from model swept footprint padded 1 cm, not prior front-only clearance.
+  Raw/category matching uses the existing 5 mm volume band and Z>5 mm exclusion.
+- **65,424/65,424** checked confirmed target-point observations have a subsequent
+  occupied map match within 500 ms in the estimated frame. Earlier occupied
+  cells can match. This establishes no individual callback deposition, truthful
+  world placement or pass of the old immediate-map gate. The pose failure
+  demonstrates why internal map matching and HEALTHY do not prove accuracy.
+- Script-window observation: 1,234 raw/results, 1,233 valid, one acquisition-TF
+  reject, no unpaired raw/result stamps. Pipeline health has HEALTHY/DEGRADED/
+  UNAVAILABLE intervals. RTF .889 with debug and bag enabled; no paired/hardware
+  performance or continuously healthy claim.
+- Registered five new pytest cases for ray/occlusion geometry, nominal lane
+  clearance, footprint gaps and endpoint/line behavior. Direct new+existing F
+  oracle checks: 8 passes. Fresh scoped perception build/regression: **91 reported
+  tests, 0 failures/errors/skips**, including wrappers. Consolidated XML totals
+  170 with previous other-package tests; no fresh full-workspace rerun claimed.
+- Full ignored recordings remain at `artifacts/perception/lawnmower/run-{1,2,3,4}/`
+  plus root `lawnmower-*.log`. Final summary/events/PNG, native and canonical
+  traces, CDRs, diagnostics, resources, bags and source manifests are retained.
+  Final SQLite bag 373.9 MiB /158,060 messages. This follow-up did not replay the
+  new bag; prior F replay acceptance is separate. Source/evidence SHA256 and
+  current test XML copies describe this checkpoint, not future edits.
+- Default world, original workflows, production C++/sensor/localization/C&C/map
+  parameters, 5/15 mm thresholds, two-point 4 cm support and disabled clearing all
+  remain unchanged. No Docker rebuild/dependency installation, automatic
+  obstacle avoidance, production planner, safety stopping, commit or push.
+  Existing container returned to original stopped state.
+
+Next review: diagnose canonical-pose divergence before trusting costmap placement
+or odometry-driven navigation, then address visible near-field sensing/support
+coverage. The original 2–5+ m target, pass-over/clearing and hardware/safety gates
+remain open. No failed run or fault interval was cropped into a passing result.

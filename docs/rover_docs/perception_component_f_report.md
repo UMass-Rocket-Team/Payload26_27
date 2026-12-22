@@ -61,3 +61,18 @@ Run: `ros2 launch launch/perception/validation_sim.launch.py rviz:=true
 publish_categories:=true publish_ground_reference:=true` from the sourced
 container's `Rover/` directory (one line). See the [experiment commands](../../Rover/tests/perception/README.md)
 and [complete shared record](terrain_perception_handoff.md) for evidence and limits.
+
+
+[December 21 lawnmower follow-up](perception_lawnmower_report.md): the full final
+script confirmed 8/10 targets, but native-route checks failed and canonical pose
+disagreement reached 18.3 m XY. This is an unresolved integration failure; the
+original F range/clearing and safety gates remain open.
+
+[Later diagnosis](perception_detection_diagnosis.md) identifies sparse sampling
+and insufficient same-scan support. A test-only 360x41/debug-off candidate at
+100 Hz IMU confirmed 10/10 objects at least once and passed 9/9 native route
+checkpoints, with healthy active-window reports. Small-object misses, pose error
+and GPU edge errors remain. Source sensor/classifier/localization defaults are
+unchanged; only the perception build defaults to optimization. Fresh test-bearing
+packages report 174 tests without failures/errors/skips. This is an improvement
+candidate, not full F or hardware/safety acceptance.
