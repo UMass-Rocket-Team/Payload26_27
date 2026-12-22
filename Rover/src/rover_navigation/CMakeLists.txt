@@ -9,9 +9,11 @@ install(DIRECTORY "${ROVER_ROOT}/config/navigation/"
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   set(NAVIGATION_PYTHON_PATH "${CMAKE_CURRENT_BINARY_DIR}/ament_cmake_python/${PROJECT_NAME}")
-  foreach(name reference reference_ros)
+  foreach(name reference reference_ros route route_ros tracking)
     ament_add_pytest_test(test_${name} "${ROVER_ROOT}/tests/navigation/test_${name}.py"
       APPEND_ENV PYTHONPATH=${NAVIGATION_PYTHON_PATH})
   endforeach()
+  ament_add_pytest_test(test_tracking_ros "${ROVER_ROOT}/tests/navigation/test_tracking_ros.py"
+    TIMEOUT 260 APPEND_ENV PYTHONPATH=${NAVIGATION_PYTHON_PATH})
 endif()
 ament_package()

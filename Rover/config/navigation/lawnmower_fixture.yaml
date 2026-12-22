@@ -1,0 +1,14 @@
+# Approved navigation test fixture only; mission dimensions/policy remain deferred.
+geometry:
+  lane_length_m: 2.4
+  lane_count: 3
+  lane_spacing_m: 0.8
+  lateral_direction: 1  # +1 first change left, -1 first change right
+  sample_spacing_m: 0.05  # maximum interval; short remainders are distributed evenly
+# Configurable software construction guards, not physical/mission capability limits.
+construction_limits:
+  max_lane_count: 100
+  max_segment_length_m: 100.0
+  max_centerline_extent_m: 100.0
+  max_translation_length_m: 1000.0
+  max_samples: 100000

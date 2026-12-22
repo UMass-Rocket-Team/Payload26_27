@@ -1,0 +1,16 @@
+# Component C candidate settings; isolated action testing only until D/E gates.
+controller_rate_hz: 20.0
+translation_mps: 0.15
+lookahead_m: 0.20
+spin_radps: 0.5
+position_tolerance_m: 0.05
+heading_tolerance_deg: 5.0
+settle_timeout_s: 3.0
+action_timeout_factor: 2.0
+action_timeout_margin_s: 5.0
+# Provisional stock RPP/Spin settings, evaluated in C's synthetic fixtures.
+minimum_approach_mps: 0.005
+approach_distance_m: 0.10
+curvature_radius_m: 0.30
+curvature_min_mps: 0.005
+spin_min_radps: 0.02
