@@ -1,5 +1,9 @@
 # Simulated motor response: first review checkpoint
 
+This is the retained first-checkpoint record. See the
+[closeout validation](simulation_motor_response_closeout.md) for the subsequent
+authorized 100 ms candidate and integration results.
+
 December 21, 2026. **The 50 ms candidate fails the 100 Hz acceleration-capture
 gate.** It substantially improves acquisition, but its remaining phase-dependent
 impulse bias is too large for the criterion declared before recording. Defaults

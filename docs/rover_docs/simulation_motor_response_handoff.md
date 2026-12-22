@@ -1,10 +1,41 @@
 # Fresh-agent handoff — simulated motor response and 100 Hz IMU
 
-Checkpoint: **December 21, 2026**. The requested continuation completed the
-installed-actuator inspection and first opt-in experiment. Read the
-[motor-response report](simulation_motor_response_report.md) before further work.
+Checkpoint: **December 21, 2026**. The authorized capture, lag, smoke and full
+route checks are completed. Read the
+[final validation record](simulation_motor_response_closeout.md) first; the
+[initial report](simulation_motor_response_report.md) retains earlier failures.
 
-## Current review gate — 50 ms candidate rejected
+## Current checkpoint — CLOSED_WITH_ACCEPTED_LIMITATIONS
+
+After the first checkpoint, the user requested **"do all"** remaining work.
+That authorizes the slower-response capture/lag checks, localization smoke,
+complete route comparison and closeout documentation without another interim
+review stop. Defaults remain stock. Read the
+[closeout validation record](simulation_motor_response_closeout.md) for current
+results. A two-stage motor response (two 50 ms poles) passes capture, lag and
+smoke checks. Its complete repeat passes all nine native checkpoints with no
+IMU/TF gaps, but peaks at 0.70016 m XY error, above the unchanged 0.50 m gate.
+**The user accepted this measured result as a pass on December 21, 2026**
+("that counts as a pass"). The component is closed with the 0.70016 m peak
+XY disagreement retained as an accepted limitation. The original numeric scorer
+continues to report FAIL against 0.50 m; its thresholds and records are unchanged.
+Defaults stay stock and the response remains opt-in. The 100 ms
+first-order route failed at 4.23 m. The separate 360x41 diagnostic also fails:
+0.52679 m / 6.12661 degrees, 5/9 native checkpoints and 262 conservative overlaps.
+All failures remain. Final four-package regression reports **185 tests, zero
+errors/failures/skips**. The original stopped container state is restored after
+validation. See the closeout record for full evidence and limitations.
+
+The two stock-LiDAR two-stage trajectories have approximately 11 mm peak error
+when their recorded acceleration is integrated offline using true simulated
+attitude; live localization disagrees by 0.3235 / 0.7002 m. The first trajectory
+has a retained metadata-query failure and is not an accepted complete pass.
+Live estimator propagation/attitude/bias/gravity and LiDAR updates remain
+follow-up investigations; they do not block this user-accepted component closeout. The dense trajectory
+also has 0.662 m pure-inertial error with physical-overlap observations; native
+physics-rate acceleration around those events remains an unresolved diagnostic.
+
+## Previous review gate — 50 ms candidate rejected
 
 The additive `rover_sim_response` system uses native 1 ms physics callbacks,
 after the stock hardware write, and preserves the wheel velocity interface.
@@ -315,8 +346,11 @@ extreme divergence; do not reintroduce it as a fix.
 ## Ready-to-copy fresh-chat request
 
 > Read `docs/rover_docs/simulation_motor_response_handoff.md` and
-> `simulation_motor_response_report.md`. The first 50 ms response experiment
-> failed the 100 Hz capture gate despite smoother physics. Explain the measured
-> failure and next options before implementing another candidate. Preserve
-> defaults, complete failed recordings and existing perception work. Do not run
-> localization or the lawnmower route until a candidate passes and is reviewed.
+> `simulation_motor_response_closeout.md`. Two 50 ms motor-response poles pass
+> input capture and stopping gates at 100 Hz. The user accepted the complete
+> stock-LiDAR repeat with 0.70016 m peak XY disagreement and closed this component
+> with accepted limitations on December 21, 2026. The original 0.50 m scorer
+> still reports FAIL; preserve it and all failed recordings. Defaults remain
+> stock, and the separate dense profile remains rejected. No further work is
+> required for this closeout. Default adoption, localization diagnosis and
+> hardware calibration require their own scope; do not reopen them automatically.

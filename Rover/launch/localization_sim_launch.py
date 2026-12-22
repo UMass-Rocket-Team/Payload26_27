@@ -24,6 +24,7 @@ def generate_launch_description():
                           "localization_odometry": "true", "world": LaunchConfiguration("world"),
                           "imu_config": LaunchConfiguration("imu_config"),
                           "experimental_motor_response_tau_s": LaunchConfiguration("experimental_motor_response_tau_s"),
+                          "experimental_motor_response_order": LaunchConfiguration("experimental_motor_response_order"),
                           "lidar_config": LaunchConfiguration("lidar_config")}.items())
     controllers = Node(package="controller_manager", executable="spawner",
                        arguments=["joint_state_broadcaster", "diff_drive_controller", "--controller-manager",
@@ -61,6 +62,7 @@ def generate_launch_description():
 
     return LaunchDescription([
         *shared.arguments(simulation=True),
+        DeclareLaunchArgument("experimental_motor_response_order", default_value="1", choices=["1", "2"]),
         DeclareLaunchArgument("experimental_motor_response_tau_s", default_value="off",
                               description="Opt-in uncalibrated simulation actuator response; seconds or off."),
         DeclareLaunchArgument("world", default_value=str(ROVER/"worlds/rover_flat.sdf")),

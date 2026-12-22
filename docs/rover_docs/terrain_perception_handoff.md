@@ -1791,3 +1791,42 @@ Next review: diagnose canonical-pose divergence before trusting costmap placemen
 or odometry-driven navigation, then address visible near-field sensing/support
 coverage. The original 2–5+ m target, pass-over/clearing and hardware/safety gates
 remain open. No failed run or fault interval was cropped into a passing result.
+
+## Simulated motor-response validation — December 21, 2026
+
+The user's "do all" authorized the remaining motor capture, lag, smoke and full
+route checks. Read [the final record](simulation_motor_response_closeout.md).
+An opt-in two-stage response (two 50 ms poles) passes unchanged 100 Hz capture
+criteria at all ten phases, stopping bounds and localization smoke. Worst
+controlled impulse residual is approximately 0.000734 m/s. Its valid complete
+stock-LiDAR repeat passes 9/9 native checkpoints with no missing IMU/TF records,
+but peak canonical/native error is 0.70016 m, above the provisional 0.50 m gate.
+Integration remains open; defaults are unchanged. The separate 360x41 diagnostic
+fails at 0.52679 m / 6.12661 degrees, 5/9 checkpoints and 262 conservative overlap
+samples. Detection confirmation remains intermittent even when targets appear.
+
+Offline integration using true simulated attitude gives approximately 11 mm
+peak error on the two stock-LiDAR two-stage trajectories; this is not Point-LIO
+replay or proof of individual integration. The dense trajectory has 0.662 m
+inertial mismatch with physical-overlap observations; its cause remains open.
+Complete failures, tooling/metadata failures and all prior recordings remain.
+No obstacle thresholds, support rules, clearing policy, estimator defaults or
+sensor defaults changed. Fresh four-package regression reports 185 tests with
+zero errors/failures/skips. Package tests and HEALTHY diagnostics do not override
+the failed runtime accuracy gate. Continue from the motor-response handoff.
+
+
+## Motor-response accepted closeout — December 21, 2026
+
+The user reviewed the final measured result and stated **"that counts as a pass"**.
+This supersedes the open motor-response status in the preceding checkpoint:
+**CLOSED_WITH_ACCEPTED_LIMITATIONS**. The accepted scope is the opt-in two-stage
+response (two 50 ms poles), stock LiDAR and 100 Hz IMU. Its complete repeat has
+9/9 native checkpoints, zero conservative overlaps and complete IMU/TF records;
+0.70016 m peak XY disagreement is retained as an accepted limitation. The
+original 0.50 m numerical scorer still reports FAIL; no thresholds, failed
+recordings or prior assessments are rewritten. The separate 360x41 diagnostic
+remains rejected. Defaults remain unchanged and no hardware or autonomous
+navigation acceptance is implied. No further work is required for this component.
+See the [final record](simulation_motor_response_closeout.md) for evidence and
+separately scoped follow-ups.

@@ -138,6 +138,8 @@ def launch_rover(context):
         plugin = ET.SubElement(gazebo, "plugin", filename=str(library),
                                name="rover_sim_response::FirstOrderVelocity")
         ET.SubElement(plugin, "response_tau_s").text = str(tau)
+        order = int(LaunchConfiguration("experimental_motor_response_order").perform(context))
+        ET.SubElement(plugin, "response_order").text = str(order)
         description = ET.tostring(robot, encoding="unicode")
     temporary_controllers = None
     if LaunchConfiguration("localization_odometry").perform(context) == "true":
@@ -345,6 +347,8 @@ def launch_rover(context):
 def generate_launch_description():
     rover_dir = Path(__file__).resolve().parents[2]
     return LaunchDescription([
+        DeclareLaunchArgument("experimental_motor_response_order", default_value="1", choices=["1", "2"],
+                              description="TEST ONLY response poles; tau is seconds per pole."),
         DeclareLaunchArgument(
             "experimental_motor_response_tau_s", default_value="off",
             description="TEST ONLY uncalibrated actuator lag in seconds; off=stock, 0=instrumented stock.",

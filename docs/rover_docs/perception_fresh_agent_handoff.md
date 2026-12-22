@@ -1,10 +1,15 @@
 # Terrain perception — fresh-agent handoff
 
-**Next focused task:** [Simulated motor response and 100 Hz IMU](simulation_motor_response_handoff.md).
-The latest user direction is to investigate sustained physical acceleration
-instead of assuming a permanent 1,000 Hz IMU is necessary. That handoff contains
-the prior gradual-ramp evidence, implementation boundaries and staged tests.
-Motor-response implementation has not started; the latest task was documentation.
+**Motor-response closeout:** [CLOSED_WITH_ACCEPTED_LIMITATIONS](simulation_motor_response_handoff.md).
+The user accepted the measured stock-LiDAR result as a pass on December 21, 2026.
+The opt-in two-stage response passes 100 Hz capture/lag/smoke checks and all nine
+native route checkpoints. Peak pose disagreement of 0.70016 m is an accepted
+limitation; the original 0.50 m numerical gate still reports FAIL. Defaults
+stay stock. The separate dense-profile route remains rejected. All failures
+and 185 passing package tests remain in the
+[final validation record](simulation_motor_response_closeout.md). No motor-response
+closeout work remains. Localization diagnosis, perception coverage and any
+default adoption are separate follow-up scopes.
 
 Latest checkpoint: **Detection cause isolated; test-only 360x41 scan candidate
 improved coverage and passed the scripted native route. Sensor defaults remain unchanged.**

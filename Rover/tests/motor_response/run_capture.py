@@ -37,6 +37,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--tau', default='off')
+    p.add_argument('--order', type=int, choices=[1, 2], default=1)
     p.add_argument('--phase-ms', type=int, default=0, choices=range(10))
     p.add_argument('--domain', type=int, default=216)
     args = p.parse_args()
@@ -122,7 +123,7 @@ def main():
         QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
     publisher = node.create_publisher(TwistStamped, '/rover/cmd_vel', 10)
     processes = {}; handles = []; known = {}
-    report = dict(result='INCOMPLETE', tau=args.tau, phase_ms=args.phase_ms,
+    report = dict(result='INCOMPLETE', tau=args.tau, order=args.order, phase_ms=args.phase_ms,
                   note='100 Hz raw IMU, 1 ms physics, stock LiDAR. No estimator/perception running. Native data offline only.',
                   commands={}, process_exits={})
     def start(name, command):
@@ -157,7 +158,8 @@ def main():
     try:
         start('simulation', ['ros2', 'launch', str(ROVER/'launch/simulation/view_rover_launch.py'),
             'world:='+str(scene), 'imu_enabled:=true', 'lidar_enabled:=true',
-            'experimental_motor_response_tau_s:='+args.tau])
+            'experimental_motor_response_tau_s:='+args.tau,
+            'experimental_motor_response_order:='+str(args.order)])
         until(lambda: len(data['imu']) > 40 and len(data['lidar']) >= 5)
         if args.tau != 'off':
             assert (folder/'actuator.csv').exists(), 'response plugin did not load; no experiment permitted'

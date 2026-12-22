@@ -117,7 +117,7 @@ def score(folder):
     expected_physics = np.arange(meta['begin_ns'], round(end*1e9)+1, 1_000_000, dtype=np.int64)
     missing_physics = np.setdiff1d(expected_physics, pns)
     complete = not len(missing_ros) and not len(missing_physics)
-    result = dict(tau=meta['tau'], phase_ms=meta['phase_ms'], full_interval_s=[begin, end],
+    result = dict(tau=meta['tau'], order=meta.get('order',1), phase_ms=meta['phase_ms'], full_interval_s=[begin, end],
         scorer_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         captured_physics_interval_s=[float(pt[0]), float(pt[-1])],
         captured_ros_interval_s=[float(rt[0]), float(rt[-1])],
@@ -169,6 +169,9 @@ def score(folder):
             tau = float(meta['tau'])
             expected = x['left_target'][1:] if tau == 0 else x['left_applied'][:-1]+(
                 -np.expm1(-x['dt'][1:]/tau))*(x['left_target'][1:]-x['left_applied'][:-1])
+            if tau > 0 and meta.get('order',1) == 2:
+                expected = x['left_target'][1:]+((x['left_applied'][:-1]-x['left_target'][1:])+
+                    (x['left_stage'][:-1]-x['left_target'][1:])*x['dt'][1:]/tau)*np.exp(-x['dt'][1:]/tau)
             cadence['max_response_law_error_rad_s'] = float(np.max(abs(expected-x['left_applied'][1:])))
             changes = abs(np.diff(x['left_target'])) > 1e-7
             cadence['target_change_phase_counts'] = {str(i): int(np.count_nonzero(changes&((ans[1:]//1_000_000)%10 == i))) for i in range(10)}

@@ -29,7 +29,7 @@ from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import Imu,PointCloud2
 from std_msgs.msg import String
 from tf2_msgs.msg import TFMessage
-from rclpy.qos import qos_profile_sensor_data,QoSProfile,DurabilityPolicy
+from rclpy.qos import qos_profile_sensor_data,QoSProfile,DurabilityPolicy,ReliabilityPolicy
 from rclpy.serialization import serialize_message
 from rclpy.parameter_client import AsyncParameterClient
 from rclpy.parameter import parameter_value_to_python
@@ -59,6 +59,8 @@ def main():
                    help='Optional test-only IMU input copied into the recording')
     p.add_argument('--motor-response-tau',type=float,
                    help='Opt-in uncalibrated actuator response in seconds; default remains stock')
+    p.add_argument('--motor-response-order',type=int,choices=[1,2],default=1,
+                   help='Test response poles; tau is seconds per pole')
     p.add_argument('--localization-sim-params',type=Path,
                    help='Optional test-only Point-LIO simulation parameter file')
     p.add_argument('--no-debug-clouds',action='store_true',
@@ -132,8 +134,10 @@ def main():
         command+=['imu_config:='+str(imu)]
     if args.motor_response_tau is not None:
         command+=['experimental_motor_response_tau_s:='+str(args.motor_response_tau)]
+        command+=['experimental_motor_response_order:='+str(args.motor_response_order)]
     report=dict(result='INCOMPLETE',mode=args.mode,stage=args.stage,phase_deg=args.phase_deg,
                 scenario=args.scenario,command=command,motor_response_tau_s=args.motor_response_tau,
+                motor_response_order=args.motor_response_order,
                 debug_clouds=integrated and not args.no_debug_clouds,bag_recording=args.bag,
                 motion_driver=('test-only heading-held timed legs' if args.lawnmower_heading_script else
                                'test-only odom feedback' if args.lawnmower_feedback else 'simulation-clock timed script'),
@@ -141,9 +145,14 @@ def main():
                                  renderer='Ogre2 headless, LIBGL_ALWAYS_SOFTWARE=1',seed=42),
                 limitations='Short development-host characterization; no hardware/Pi/safety acceptance. Truth is offline only.')
     rclpy.init();node=rclpy.create_node('perception_f_experiment')
+    # Test recorder only: retain bursts while source/config/log/resource IO runs.
+    # Publisher and estimator QoS are unchanged. Old shallow-queue losses remain
+    # explicit failures, never filled by interpolation or restamped messages.
+    recorder_qos=QoSProfile(depth=1000,reliability=ReliabilityPolicy.BEST_EFFORT)
     parameter_client=AsyncParameterClient(node,'/rover_point_lio')
     parameter_names=['mapping.imu_time_inte','filter_size_surf','filter_size_map','preprocess.scan_line']
     parameter_future=None
+    parameter_request_wall=0.
     # Record unmodified acquisition values for the motor/localization gate.
     # Native orientation is used only by offline scoring.
     imu_rows=[];localization_health=[]
@@ -151,7 +160,7 @@ def main():
         imu_rows.append([stamp(m),*[getattr(m.linear_acceleration,k) for k in 'xyz'],
                          *[getattr(m.orientation,k) for k in 'xyzw'],
                          *[getattr(m.angular_velocity,k) for k in 'xyz'],time.monotonic_ns()])
-    node.create_subscription(Imu,'/imu/data',imu_sample,qos_profile_sensor_data)
+    node.create_subscription(Imu,'/imu/data',imu_sample,recorder_qos)
     node.create_subscription(String,'/robot_description',lambda m:(folder/'actual-model.urdf').write_text(m.data),
         QoSProfile(depth=1,durability=DurabilityPolicy.TRANSIENT_LOCAL))
     clouds={name:{} for name in ['raw','filtered','obstacle','unconfirmed','ground','traversable','unknown','clearing']}
@@ -182,13 +191,13 @@ def main():
         for t in m.transforms:
             if t.child_frame_id=='base_link':
                 ns=stamp(t);transforms[ns]=t;receipts['body_tf'].append([ns,time.monotonic_ns()])
-    node.create_subscription(TFMessage,'/tf',tf,qos_profile_sensor_data)
+    node.create_subscription(TFMessage,'/tf',tf,recorder_qos)
     def static(m):
         (folder/'tf_static'/f'{time.monotonic_ns()}.cdr').write_bytes(serialize_message(m))
     node.create_subscription(TFMessage,'/tf_static',static,QoSProfile(depth=1,durability=DurabilityPolicy.TRANSIENT_LOCAL))
     def odom(m):
         ns=stamp(m);odometry[ns]=m;receipts['odom'].append([ns,time.monotonic_ns()])
-    node.create_subscription(Odometry,'/odom',odom,qos_profile_sensor_data)
+    node.create_subscription(Odometry,'/odom',odom,recorder_qos)
     def clock(m):
         state['clock']=m.clock.sec*10**9+m.clock.nanosec;receipts['clock'].append([state['clock'],time.monotonic_ns()])
     node.create_subscription(Clock,'/clock',clock,qos_profile_sensor_data)
@@ -215,8 +224,11 @@ def main():
             assert time.monotonic()<deadline,'wall deadline exceeded'
             rclpy.spin_once(node,timeout_sec=.01);resources.sample(state['clock'])
             text=(folder/'launch.log').read_text()
-            if parameter_future is None and parameter_client.services_are_ready():
+            if (parameter_future is None or (not parameter_future.done() and
+                    time.monotonic()-parameter_request_wall>5.)) and parameter_client.services_are_ready():
+                if parameter_future is not None:parameter_future.cancel()
                 parameter_future=parameter_client.get_parameters(parameter_names)
+                parameter_request_wall=time.monotonic()
             if state['start'] is None:
                 match=re.search(r'Experiment simulation-time window start_ns=(\d+)',text)
                 if match:state['start']=int(match.group(1))
@@ -229,9 +241,10 @@ def main():
         start,end=state['start'],state['finish'];assert start is not None and end-start>=(duration-.2)*1e9
         report['window']=dict(start_sim_ns=start,end_sim_ns=end,requested_duration_sim_s=duration,
                              definition='Exact first script evaluation to completion in the simulation clock; excludes process startup.')
-        assert parameter_future is not None and parameter_future.done(),'estimator parameters not captured'
-        report['effective_estimator_parameters']=dict(zip(parameter_names,
-            [parameter_value_to_python(v) for v in parameter_future.result().values]))
+        report['parameter_query_complete']=parameter_future is not None and parameter_future.done()
+        if report['parameter_query_complete']:
+            report['effective_estimator_parameters']=dict(zip(parameter_names,
+                [parameter_value_to_python(v) for v in parameter_future.result().values]))
         report['resources']=resources.summary(start,end)
         def selected(rows):return np.array([r for r in rows if start<=r[0]<=end],dtype=np.int64).reshape(-1,2)
         report['rates']={}
@@ -260,6 +273,8 @@ def main():
         assert commands and all(m.twist.linear.x==0 and m.twist.angular.z==0 for m in commands[-5:])
         assert len(clouds['raw'])>30 and len(odometry)>30 and len(truth.rows)>30
         if integrated:assert len(valid)>20,'insufficient valid processing'
+        # A metadata failure must not discard complete motion/resource metrics.
+        assert report['parameter_query_complete'],'estimator parameters not captured'
         report['result']='RECORDED_FOR_OFFLINE_SCORING'
     except BaseException as error:
         report['result']=f'FAIL: {type(error).__name__}: {error}'
