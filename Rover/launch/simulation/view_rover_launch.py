@@ -118,14 +118,16 @@ def launch_rover(context):
         LaunchConfiguration("imu_config").perform(context),
         LaunchConfiguration("imu_enabled").perform(context),
     )
-    mappings = {**lidar_mappings, **imu_mappings}
+    symmetric_drive = LaunchConfiguration("experimental_symmetric_drive").perform(context)
+    response = LaunchConfiguration("experimental_motor_response_tau_s").perform(context)
+    mappings = {**lidar_mappings, **imu_mappings,
+                **_model.drive_mappings(symmetric_drive, response)}
     lidar_enabled = mappings["lidar_enabled"] == "true"
     imu_enabled = mappings["imu_enabled"] == "true"
     stop_on_sensor_exit = LaunchConfiguration("shutdown_on_sensor_exit").perform(context) == "true"
     description = xacro.process_file(
         str(rover_dir / "models/test_diff_drive_xacro.urdf"), mappings=mappings,
     ).toxml()
-    response = LaunchConfiguration("experimental_motor_response_tau_s").perform(context)
     if response != "off":
         tau = float(response)
         if not math.isfinite(tau) or tau < 0:
@@ -142,13 +144,13 @@ def launch_rover(context):
         ET.SubElement(plugin, "response_order").text = str(order)
         description = ET.tostring(robot, encoding="unicode")
     temporary_controllers = None
-    if LaunchConfiguration("localization_odometry").perform(context) == "true":
+    localization_odometry = LaunchConfiguration("localization_odometry").perform(context) == "true"
+    if localization_odometry or symmetric_drive == "true":
         # Derive a launch-local override from the authoritative drivetrain file.
         # Standalone control keeps the original file, frame and TF behavior.
         source = rover_dir / "config/drivetrain/tracked_rover_controllers.yaml"
-        config = yaml.safe_load(source.read_text())
-        params = config["/**/diff_drive_controller"]["ros__parameters"]
-        params.update(enable_odom_tf=False, odom_frame_id="wheel_odom")
+        config = _model.controller_parameters(description, yaml.safe_load(source.read_text()),
+            symmetric_drive=symmetric_drive == "true", localization_odometry=localization_odometry)
         temporary_controllers = tempfile.TemporaryDirectory(prefix="rover-controllers-")
         target = Path(temporary_controllers.name) / "controllers.yaml"
         target.write_text(yaml.safe_dump(config))
@@ -347,6 +349,8 @@ def launch_rover(context):
 def generate_launch_description():
     rover_dir = Path(__file__).resolve().parents[2]
     return LaunchDescription([
+        DeclareLaunchArgument("experimental_symmetric_drive", default_value="false", choices=["true", "false"],
+                              description="TEST ONLY command front/rear rollers together on each side; response must be off."),
         DeclareLaunchArgument("experimental_motor_response_order", default_value="1", choices=["1", "2"],
                               description="TEST ONLY response poles; tau is seconds per pole."),
         DeclareLaunchArgument(

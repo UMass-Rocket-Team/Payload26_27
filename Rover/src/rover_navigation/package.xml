@@ -11,6 +11,12 @@
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>python3-yaml</exec_depend>
   <exec_depend>rclpy</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>rcl_interfaces</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>tf2_msgs</exec_depend>
+  <exec_depend>rover_control</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
   <exec_depend>action_msgs</exec_depend>
   <exec_depend>nav2_msgs</exec_depend>
   <exec_depend>nav2_controller</exec_depend>
@@ -25,5 +31,6 @@
   <test_depend>tf2_msgs</test_depend>
   <test_depend>xacro</test_depend>
   <test_depend>python3-numpy</test_depend>
+  <test_depend>python3-scipy</test_depend>
   <export><build_type>ament_cmake</build_type></export>
 </package>

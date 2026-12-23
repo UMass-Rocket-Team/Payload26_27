@@ -1,4 +1,4 @@
-# Navigation Components A–C: reference, route geometry and isolated tracking
+# Navigation Components A–D: reference, route, tracking and command authority
 
 This package contains an internal Python geometry/reference library and ROS
 message adapters. Importing or building it starts nothing. Component A has no
@@ -239,4 +239,100 @@ Runtime dependencies now include `rclpy`, `action_msgs`, `nav2_msgs`,
 `ament_index_python`, lifecycle/clock/TF messages, Xacro and NumPy; all were
 already installed in the validation container. See
 [navigation_component_c_report.md](../../../docs/rover_docs/navigation_component_c_report.md).
-Stop after C for lead review before D's command-authority/drivetrain integration.
+C's checkpoint stopped for lead review before D's command-authority/drivetrain integration.
+
+## Component D: opt-in command authority
+
+D adds `python/authority.py` (pure authority guards), `authority_ros.py`
+(the selector node and internal asynchronous client), and
+`authority_tracking_ros.py` (trusted validation-harness action bridge).
+The C fixture remains isolated by default. Only the explicit D test runner
+connects its requests to the selector and existing gateway.
+
+The integrated command path is separate manual/scripted/Track/Spin inputs ->
+selector -> `/rover/cmd_vel` -> unchanged C++ gateway ->
+`/diff_drive_controller/cmd_vel`. Accepted `TwistStamped` messages retain their
+original timestamps and `base_link` frame; each is forwarded once. The selector
+adds no smoothing, velocity conversion or limits. Intentional stop messages
+are new zero targets. The gateway still ramps; a zero target is not physical rest.
+
+The shared `rover_control/config/cnc.yaml` supplies the command timeout, rate
+and frame. A's reference configuration supplies matched odom/TF validation,
+freshness and stopped-dwell thresholds. There is no copied motor envelope or
+new default sensor/actuator profile. The selector checks fresh canonical
+`/odom` and exact-stamp `odom -> base_link` TF; it never consumes ground truth.
+
+From a sourced Jazzy workspace, the opt-in boundary launch is:
+
+```bash
+ros2 launch rover_navigation authority.launch.py
+```
+
+This starts the disarmed selector and gateway. Supply canonical localization
+and the existing controller separately. Do not also start standalone C&C in
+that ROS domain. Optional `start_source:=true input_mode:=keyboard` remaps the
+existing source to `/navigation/input/manual`; `input_mode:=scripted` maps it
+to `/navigation/input/scripted`. Launch and input traffic grant no authority.
+The original standalone C&C launch/interface remain available unchanged.
+
+The trusted internal harness protocol uses `rcl_interfaces/SetParametersAtomically`
+at `/navigation/authority` as a typed key/value envelope; it does **not** set ROS
+parameters. It is not a permanent mission-manager API or authenticated security
+boundary. Operations are `status`, `select`, `arm`, `bind`, `terminal`,
+`heartbeat`, and `revoke`. Every mutating request carries `generation` and its
+original nonzero `stamp_ns`. `select` also carries a source (`disarmed`, `manual`,
+`scripted`, `track`, `spin`, `idle`); `bind` and `terminal` carry a string action
+token. Status replies are JSON in `result.reason`; failures have
+`successful=false`. `AuthorityClient` constructs requests. `/navigation/authority_status`
+reports transitions; status/readiness is not a lease or implicit arm command.
+
+Selection revokes, clears cached authority, advances a generation and fences
+old timestamps. New authority requires explicit arm after fresh advancing
+stopped dwell. Manual arm additionally requires a neutral post-transition
+input, followed by the deliberate arm request; a held key or zero heartbeat
+cannot take control. Track/Spin require a bound action. The bridge cancels or
+faults its tracker on authority loss, and sends terminal acknowledgment only
+from the actual action result/rejection. Unacknowledged actions inhibit every
+new source. There is no automatic resume or fallback. Tokens fence the internal
+protocol, not the velocity messages: `TwistStamped` cannot identify a rogue
+new-stamped request from a previous action on the same topic.
+
+For D's harness, authorization heartbeat and command age each expire against
+the existing 250 ms budget; original acquisition age and monotonic receipt age
+are both checked. The node uses a 20 Hz steady-time monitor and also checks
+guards on every receipt. It never replays a nonzero request. Clock stall/rewind,
+invalid selected input, missing feedback, missing heartbeat, source loss and
+terminal/cancel revoke authority. Gateway and controller watchdogs remain
+independent. F still owns the full health evaluator, mission/reference-reset
+notifications, progress supervision and recovery. No hard real-time or hardware
+E-stop claim is made.
+
+Registered package tests include D pure guards, actual ROS protocol tests, and
+a serial real-selector/gateway/action/handover suite. C and D process fixtures
+share reserved domain 218 and a CTest resource lock; protocol tests use 220.
+
+```bash
+export NAVIGATION_C_OUTPUT="$PWD/artifacts/navigation/NEW-C-REGRESSION"
+export NAVIGATION_D_OUTPUT="$PWD/artifacts/navigation/NEW-D-REGRESSION"
+colcon test --base-paths src --packages-select rover_navigation \
+  --executor sequential --return-code-on-test-failure
+colcon test-result --test-result-base build/rover_navigation --verbose
+```
+
+Controlled physical characterization is opt-in, serial domain 219/unique Gazebo
+partition/seed 42, headless. Stock 100 Hz sensors and actuator defaults remain
+unchanged. The route test uses C's **synthetic known-free map**, with localization
+landmarks outside the intended corridor. It is not E0 perception integration.
+
+```bash
+python3 tests/navigation/run_authority_sim.py --output artifacts/navigation/NEW-D-BRAKING
+python3 tests/navigation/run_authority_sim.py --route --output artifacts/navigation/NEW-D-ROUTE
+python3 tests/navigation/score_authority_sim.py artifacts/navigation/NEW-D-ROUTE
+```
+
+Native model poses are recorded without ROS truth publication and read only
+after runtime cleanup. The offline scorer audits the model/body identity and
+keeps actual motion, estimated feedback, raw requests, gateway outputs and
+authority outcomes distinct. Reuse fresh directories and retain failed runs.
+See the [D report](../../../docs/rover_docs/navigation_component_d_report.md)
+for the failed physical gate and remaining limits. Stop for D review before E.

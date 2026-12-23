@@ -2,6 +2,8 @@
 <robot name="tracked_rover" xmlns:xacro="http://www.ros.org/wiki/xacro">
   <!-- Meters, kilograms, radians. +X forward, +Y left, +Z up. -->
   <xacro:arg name="namespace" default=""/>
+  <!-- Test-only symmetric side actuation; launch derives matching controller lists. -->
+  <xacro:arg name="experimental_symmetric_drive" default="false"/>
   <xacro:property name="config_source_path" value="${xacro.abs_filename('../config/drivetrain/tracked_rover_controllers.yaml')}"/>
   <xacro:property name="working_directory" value="$(cwd)"/>
   <xacro:arg name="controller_config" default="${config_source_path if config_source_path.startswith('/') else working_directory + '/' + config_source_path}"/>
@@ -198,8 +200,13 @@
         <state_interface name="position"/>
         <state_interface name="velocity"/>
       </joint>
-      <!-- Passive support rollers expose feedback, with no command interface. -->
+      <!-- Original profile remains passive; candidate uses the same side command. -->
       <joint name="${side}_rear_wheel_joint">
+        <xacro:if value="$(arg experimental_symmetric_drive)">
+          <command_interface name="velocity">
+            <param name="min">-20</param><param name="max">20</param>
+          </command_interface>
+        </xacro:if>
         <state_interface name="position"/>
         <state_interface name="velocity"/>
       </joint>

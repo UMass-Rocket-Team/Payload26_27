@@ -1,4 +1,5 @@
 """Shared authoritative sensor configuration and rover model expansion."""
+import copy
 import math
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -6,6 +7,39 @@ from xml.etree import ElementTree as ET
 import numpy as np
 import xacro
 import yaml
+
+
+def drive_mappings(symmetric_drive, motor_response="off"):
+    """Reject incompatible experiments before any simulation actors are started."""
+    if symmetric_drive not in ("true", "false"):
+        raise ValueError("experimental_symmetric_drive must be true or false")
+    if symmetric_drive == "true" and motor_response != "off":
+        raise ValueError("Symmetric drive requires motor response off: the response plugin only handles front joints")
+    return {"experimental_symmetric_drive": symmetric_drive}
+
+
+def controller_parameters(description, source, *, symmetric_drive, localization_odometry):
+    """Derive a launch-local profile; never change authoritative limits/defaults."""
+    config = copy.deepcopy(source)
+    params = config["/**/diff_drive_controller"]["ros__parameters"]
+    if symmetric_drive:
+        control = ET.fromstring(description).find("ros2_control")
+        commanded = {j.get("name") for j in control.findall("joint")
+                     if j.find("command_interface[@name='velocity']") is not None}
+        selected = []
+        for side in ("left", "right"):
+            key = side + "_wheel_names"
+            if len(params[key]) != 1 or not params[key][0].endswith("_wheel_joint"):
+                raise ValueError("Symmetric candidate requires the original one-front-joint side lists")
+            front = params[key][0]
+            rear = front.removesuffix("_wheel_joint") + "_rear_wheel_joint"
+            params[key] = [front, rear]
+            selected.extend(params[key])
+        if set(selected) != commanded:
+            raise ValueError("Symmetric controller lists do not match the model's velocity interfaces")
+    if localization_odometry:
+        params.update(enable_odom_tf=False, odom_frame_id="wheel_odom")
+    return config
 
 
 def lidar_mount_mappings(config_path, enabled="config"):
