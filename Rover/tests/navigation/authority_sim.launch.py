@@ -24,7 +24,9 @@ def generate_launch_description():
     simulator = IncludeLaunchDescription(PythonLaunchDescriptionSource(
         str(ROOT / 'launch/simulation/view_rover_launch.py')),
         launch_arguments={'imu_enabled': 'true', 'lidar_enabled': 'true',
+                          'world': LaunchConfiguration('world'),
                           'experimental_symmetric_drive': LaunchConfiguration('experimental_symmetric_drive'),
+                          'experimental_distributed_drive': LaunchConfiguration('experimental_distributed_drive'),
                           'localization_odometry': 'true', 'shutdown_on_sensor_exit': 'false'}.items())
     controllers = Node(package='controller_manager', executable='spawner',
         arguments=['joint_state_broadcaster', 'diff_drive_controller', '--controller-manager',
@@ -33,7 +35,9 @@ def generate_launch_description():
         Path(get_package_share_directory('rover_navigation')) / 'launch/authority.launch.py')))
     return LaunchDescription([
         *localization.arguments(simulation=True),
+        DeclareLaunchArgument('world', default_value=str(ROOT/'worlds/rover_flat.sdf')),
         DeclareLaunchArgument('experimental_symmetric_drive', default_value='false', choices=['true', 'false']),
+        DeclareLaunchArgument('experimental_distributed_drive', default_value='false', choices=['true', 'false']),
         RegisterEventHandler(OnProcessExit(target_action=controllers,
             on_exit=lambda event, context: [authority] if event.returncode == 0 and not context.is_shutdown else [])),
         simulator, controllers, OpaqueFunction(function=localization.launch_localization),

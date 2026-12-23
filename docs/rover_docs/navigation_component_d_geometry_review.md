@@ -1,5 +1,11 @@
 # Navigation D: drivetrain/reference decision
 
+Subsequent result: the user authorized A. Its
+[implementation and isolated pivot trials](navigation_component_d_symmetric_drive_report.md)
+show that four driven rollers still pivot around the front axle and fail the
+endpoint gate. The proposal below is retained as the pre-experiment review;
+its recommendation is not a validated fix.
+
 December 22, 2026. **Baseline geometry audit PASS; remediation awaiting the
 lead's model/reference decision. D physical gate remains FAIL / not accepted.**
 No candidate drivetrain has been implemented or simulated. This continues the

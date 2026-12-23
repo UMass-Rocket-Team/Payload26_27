@@ -1,9 +1,11 @@
-"""Nominal support from this rover's four roller collisions, never sensor height.
+"""Nominal support from this rover's declared roller collisions, never sensor height.
 
 The named rollers are the model's physical contacts; decorative belts are visuals.
 Reject model changes that invalidate the level, rotation-invariant support model.
 """
+import importlib.util
 import math
+from pathlib import Path
 from xml.etree import ElementTree as ET
 
 import numpy as np
@@ -30,6 +32,17 @@ def ground_parameters(description):
     robot = ET.fromstring(description)
     links = {link.get('name'): link for link in robot.findall('link')}
     joints = {j.find('child').get('link'): j for j in robot.findall('joint')}
+    contacts_required = CONTACT_LINKS
+    if robot.find("ros2_control/hardware/param[@name='rover_contact_count_per_side']") is not None:
+        spec = importlib.util.spec_from_file_location('ground_contact_groups',
+            Path(__file__).resolve().parents[1]/'drivetrain_geometry.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        groups = module.contact_groups(description)
+        contacts_required = tuple(robot.find(f"joint[@name='{name}']/child").get('link')
+            for names in groups.values() for name in names)
+        if not set(CONTACT_LINKS).issubset(contacts_required):
+            raise ValueError('Distributed contacts must retain the endpoint rollers')
     if len(links) != len(robot.findall('link')) or len(joints) != len(robot.findall('joint')):
         raise ValueError('Ambiguous model tree')
     transforms = {'base_link': np.eye(4)}
@@ -41,8 +54,8 @@ def ground_parameters(description):
             joint = joints.get(frame)
             if joint is None or joint.get('type') not in ('fixed', 'continuous'):
                 raise ValueError('Unsupported nominal support joint')
-            # Only the four physical rollers may rotate in the support chains.
-            if joint.get('type') == 'continuous' and frame not in CONTACT_LINKS:
+            # Only declared physical rollers may rotate in the support chains.
+            if joint.get('type') == 'continuous' and frame not in contacts_required:
                 raise ValueError('Moving support ancestor requires a new ground model')
             transforms[frame] = transform(joint.find('parent').get('link'), (*visited, frame)) @ origin(joint)
         return transforms[frame]
@@ -70,7 +83,7 @@ def ground_parameters(description):
             if not np.isfinite(dimensions).all() or min(dimensions) <= 0:
                 raise ValueError('Invalid support dimensions')
             bottoms.setdefault(frame, []).append(float(pose[2, 3]-extent))
-            if frame in CONTACT_LINKS:
+            if frame in contacts_required:
                 if shape.tag != 'cylinder' or abs(pose[2, 2]) > 1e-9:
                     raise ValueError('Contact must be a horizontal roller cylinder')
                 joint = joints[frame]
@@ -85,8 +98,8 @@ def ground_parameters(description):
                 if abs(abs(axis @ local[:3, 2])-1) > 1e-9 or np.linalg.norm(np.cross(axis, local[:3, 3])) > 1e-9:
                     raise ValueError('Roller contact changes with joint rotation')
                 contacts.append([pose[0, 3], pose[1, 3], pose[2, 3]-extent])
-    if any(len(bottoms.get(frame, [])) != 1 for frame in CONTACT_LINKS):
-        raise ValueError('Require one collision on each of the four contact rollers')
+    if any(len(bottoms.get(frame, [])) != 1 for frame in contacts_required):
+        raise ValueError('Require one collision on each declared contact roller')
     contacts = np.array(contacts)
     if np.ptp(contacts[:, 2]) > 1e-9 or np.linalg.matrix_rank(contacts[:, :2]-contacts[0, :2], tol=1e-9) != 2:
         raise ValueError('Rollers must define a coplanar support footprint')

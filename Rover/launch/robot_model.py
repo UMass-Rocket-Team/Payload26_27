@@ -1,5 +1,6 @@
 """Shared authoritative sensor configuration and rover model expansion."""
 import copy
+import importlib.util
 import math
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -8,20 +9,41 @@ import numpy as np
 import xacro
 import yaml
 
+_drive_spec = importlib.util.spec_from_file_location('rover_drivetrain_geometry', Path(__file__).with_name('drivetrain_geometry.py'))
+_drive = importlib.util.module_from_spec(_drive_spec)
+_drive_spec.loader.exec_module(_drive)
+distributed_description = _drive.distributed_description
 
-def drive_mappings(symmetric_drive, motor_response="off"):
+
+def drive_mappings(symmetric_drive, motor_response="off", distributed_drive="false"):
     """Reject incompatible experiments before any simulation actors are started."""
     if symmetric_drive not in ("true", "false"):
         raise ValueError("experimental_symmetric_drive must be true or false")
+    if distributed_drive not in ("true", "false"):
+        raise ValueError("experimental_distributed_drive must be true or false")
+    if symmetric_drive == distributed_drive == "true":
+        raise ValueError("Drive experiments are mutually exclusive")
+    if distributed_drive == "true" and motor_response != "off":
+        raise ValueError("Distributed drive requires motor response off: the response plugin only handles front joints")
     if symmetric_drive == "true" and motor_response != "off":
         raise ValueError("Symmetric drive requires motor response off: the response plugin only handles front joints")
     return {"experimental_symmetric_drive": symmetric_drive}
 
 
-def controller_parameters(description, source, *, symmetric_drive, localization_odometry):
+def controller_parameters(description, source, *, symmetric_drive, localization_odometry, distributed_drive=False):
     """Derive a launch-local profile; never change authoritative limits/defaults."""
     config = copy.deepcopy(source)
     params = config["/**/diff_drive_controller"]["ros__parameters"]
+    if symmetric_drive and distributed_drive:
+        raise ValueError("Drive experiments are mutually exclusive")
+    if distributed_drive:
+        groups = _drive.contact_groups(description)
+        if groups is None:
+            raise ValueError("Distributed controller requires declared model contacts")
+        for side, names in groups.items():
+            if len(params[side+'_wheel_names']) != 1 or params[side+'_wheel_names'][0] not in names:
+                raise ValueError("Declared contacts do not contain the original side joint")
+            params[side+'_wheel_names'] = names
     if symmetric_drive:
         control = ET.fromstring(description).find("ros2_control")
         commanded = {j.get("name") for j in control.findall("joint")

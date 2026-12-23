@@ -9,7 +9,9 @@ Native truth and wheel states are recorder-only and scored after shutdown.
 import argparse
 import json
 import math
+import hashlib
 from pathlib import Path
+import shutil
 import subprocess
 import time
 from xml.etree import ElementTree as ET
@@ -55,9 +57,41 @@ class PivotTracker(SegmentTracker):
 
 
 class PivotRig(DiagnosticRig):
-    def __init__(self, folder, symmetric, cli_lifecycle):
+    def __init__(self, folder, symmetric, cli_lifecycle, observer=None, distributed=False):
         super().__init__(folder, cli_lifecycle)
         self.symmetric = symmetric
+        self.distributed = distributed
+        snapshot = self.folder/'sources'
+        snapshot.mkdir()
+        files = [Path(__file__), ROOT/'launch/drivetrain_geometry.py', ROOT/'launch/robot_model.py',
+                 ROOT/'launch/simulation/view_rover_launch.py', ROOT/'models/test_diff_drive_xacro.urdf',
+                 ROOT/'launch/perception/ground_geometry.py', ROOT/'tests/navigation/authority_sim.launch.py',
+                 ROOT/'tests/navigation/pivot_observer/observer.cpp', ROOT/'tests/navigation/pivot_observer/CMakeLists.txt',
+                 ROOT/'src/rover_navigation/python/authority.py', ROOT/'src/rover_navigation/python/authority_ros.py',
+                 ROOT/'src/rover_navigation/python/authority_tracking_ros.py', ROOT/'src/rover_navigation/python/reference.py',
+                 ROOT/'src/rover_navigation/python/tracking.py', ROOT/'src/rover_control/cpp/command_gateway.cpp',
+                 ROOT/'config/drivetrain/tracked_rover_controllers.yaml',
+                 ROOT/'config/navigation/reference.yaml', ROOT/'config/navigation/tracking.yaml',
+                 ROOT/'config/rover_control/cnc.yaml', ROOT/'config/sensors/imu.yaml', ROOT/'config/sensors/lidar.yaml']
+        hashes = {}
+        for path in files:
+            dest = snapshot/path.relative_to(ROOT)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, dest)
+            hashes[str(path.relative_to(ROOT))] = hashlib.sha256(path.read_bytes()).hexdigest()
+        (snapshot/'manifest.json').write_text(json.dumps(hashes, indent=2)+'\n')
+        self.observer_world = None
+        if observer is not None:
+            assert observer.is_file(), observer
+            saved = self.folder/'libpivot_observer.so'
+            shutil.copy2(observer, saved)
+            world = ET.parse(ROOT/'worlds/rover_flat.sdf')
+            ET.SubElement(world.getroot().find('world'), 'plugin', filename=str(saved.resolve()),
+                          name='pivot_test::Observer')
+            self.observer_world = self.folder/'observer-input/rover_flat.sdf'
+            self.observer_world.parent.mkdir()
+            world.write(self.observer_world, encoding='unicode')
+            self.env['PIVOT_CONTACT_LOG'] = str(self.folder/'physics-contacts.csv')
         self.joint_states, self.wheel_odom = [], []
         self.node.create_subscription(JointState, '/joint_states', lambda m: self.joint_states.append(dict(
             stamp_ns=m.header.stamp.sec*10**9+m.header.stamp.nanosec,
@@ -71,6 +105,9 @@ class PivotRig(DiagnosticRig):
     def spawn(self, command, name):
         if name == 'simulation':
             command = [*command, 'experimental_symmetric_drive:='+str(self.symmetric).lower()]
+            command.append('experimental_distributed_drive:='+str(self.distributed).lower())
+            if self.observer_world:
+                command.append('world:='+str(self.observer_world))
         # No callback instrumentation for this physical comparison.
         return SimRig.spawn(self, command, name)
 
@@ -90,9 +127,23 @@ class PivotRig(DiagnosticRig):
         params = robot.find("gazebo/plugin[@name='gz_ros2_control::GazeboSimROS2ControlPlugin']/parameters")
         (self.folder/'effective-controllers.yaml').write_text(Path(params.text).read_text())
         commands = [j.get('name') for j in robot.findall('ros2_control/joint') if j.find('command_interface') is not None]
-        assert len(commands) == (4 if self.symmetric else 2)
+        count = robot.find("ros2_control/hardware/param[@name='rover_contact_count_per_side']")
+        expected = 2*int(count.text) if self.distributed else (4 if self.symmetric else 2)
+        assert len(commands) == expected
         interfaces = (self.folder/'hardware-interfaces.log').read_text()
         assert all(name+'/velocity [available] [claimed]' in interfaces for name in commands), interfaces
+
+    def initial_ready(self):
+        # Arrival of odometry is not evidence that its stopped dwell has passed.
+        # Wait while disarmed; retain all original acquisition/receipt checks.
+        try:
+            self.session.check(ros_ns=self.now_ns, monotonic_ns=time.monotonic_ns())
+        except ValueError:
+            return False
+        sample, since = self.session._sample, self.session._stationary_since
+        dwell = round(self.session.config.stationary_dwell_s*1e9)
+        return (since is not None and sample.stamp_ns-since[0] >= dwell
+                and sample.receipt_ns-since[1] >= dwell)
 
     def save(self):
         super().save()
@@ -140,17 +191,22 @@ def offline(folder, report):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--symmetric-drive', action='store_true')
+    drive = parser.add_mutually_exclusive_group()
+    drive.add_argument('--symmetric-drive', action='store_true')
+    drive.add_argument('--distributed-drive', action='store_true')
     parser.add_argument('--direction', type=int, choices=[-1, 1], default=1)
     parser.add_argument('--lifecycle-cli', action='store_true')
+    parser.add_argument('--observer', type=Path, help='optional passive contact/physical link observer library')
     args = parser.parse_args()
-    rig = PivotRig(args.output, args.symmetric_drive, args.lifecycle_cli)
+    rig = PivotRig(args.output, args.symmetric_drive, args.lifecycle_cli, args.observer, args.distributed_drive)
     report = dict(status='INCOMPLETE', symmetric_drive=args.symmetric_drive, direction=args.direction,
+                  distributed_drive=args.distributed_drive,
                   lifecycle='CLI diagnostic' if args.lifecycle_cli else 'original rclpy client')
     try:
         rig.start(start_actions=True)
         assert not rig.call('status')['armed']
         rig.inspect()
+        rig.until(rig.initial_ready, rig.config.settle_timeout_s)
         route = rig.prepare()
         rig.port.destroy()
         rig.tracker = PivotTracker(rig.session, route, rig.config, args.direction)

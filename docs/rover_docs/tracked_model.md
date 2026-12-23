@@ -81,6 +81,28 @@ without a namespace. The controller timeout is 0.5 seconds.
 
 ## Preparing the model
 
+An opt-in `experimental_symmetric_drive:=true` profile commands front/rear
+rollers together through the existing side controller. It remains **off by
+default and failed the navigation pivot endpoint gate**; it is not an accepted
+body-center-turn remedy. Use the simulation/localization launch so the matching
+controller lists are derived automatically. Combining it with the front-only
+motor-response plugin is rejected. See the
+[experiment report](navigation_component_d_symmetric_drive_report.md) for the
+measured failure, unchanged frame/geometry contracts and reproduction commands.
+
+A separate `experimental_distributed_drive:=true` profile derives six commanded
+contact rollers per side from the expanded baseline model. It redistributes
+the existing roller mass and compensates chassis inertia to preserve total
+mass, center of mass and locked-joint aggregate inertia. Sensor frames,
+footprint, support height, friction and controller limits are retained.
+Intermediate cylinders overlap with self-collision explicitly disabled.
+This profile passed isolated left/right navigation pivots on December 23
+(about 2.15 cm body displacement), but has no full-route or hardware acceptance.
+It remains off by default and is mutually exclusive with symmetric drive;
+motor-response combinations are rejected. Use the simulation/localization
+launch argument: direct Xacro expansion still produces the baseline model.
+See the [distributed-contact report](navigation_component_d_distributed_drive_report.md).
+
 In the ROS Jazzy development container, from the repository root:
 
 ```bash

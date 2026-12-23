@@ -15,6 +15,56 @@ failure, and compares concrete remedies. It recommends an opt-in symmetric
 roller-drive experiment, pending the lead's model/reference decision; no
 candidate runtime change or new physical acceptance is implied.
 
+Previous continuation: [symmetric-drive implementation and failed pivot gate](navigation_component_d_symmetric_drive_report.md).
+The user authorized the opt-in candidate. It is implemented, but rear actuation
+does not fix the roughly 10.7–10.8 cm body displacement in either direction.
+Passive contact traces confirm that all four rollers contact the floor at the
+correct positions; measured lateral slip still favors a front-axle pivot.
+Keep the candidate/default distinction and failed trials. Review the report's
+next contact-model/reference decision before choosing a different remedy.
+
+Previous continuation, December 23: [distributed-contact implementation and isolated pivot gate](navigation_component_d_distributed_drive_report.md).
+The user authorized the proposed six-contact-rollers-per-side experiment.
+Both isolated directions pass the unchanged endpoint, heading and stopped
+guards; recorded body displacement is about **2.15 cm**, versus the retained
+four-roller results of about 10.8 cm. The profile is opt-in/default-off;
+**D remains PARTIAL / not accepted**. Stop for review before the full route
+gate or default adoption. Separate feedback/timestamp/lifecycle blockers remain.
+
+Previous continuation, December 23: [distributed-contact full-route attempt](navigation_component_d_distributed_route_report.md).
+The user approved the full controlled-route gate. **FAIL:** the first FollowPath
+aborted with “Failed to make progress” before any Spin. At that abort, the
+first-lane endpoint error was about 2.55 mm estimated / 5.91 mm physical, but
+canonical velocity remained above the 0.01 m/s stopped threshold. After
+commanded zero, offline native motion was zero while canonical linear speed
+remained 0.0317–0.0320 m/s; same-stamp enriched upstream linear feedback matches
+canonical feedback exactly. No guard was loosened and no runtime source changed.
+The isolated pivot passes remain scoped passes; D remains PARTIAL / not accepted.
+The **next bounded remediation target is upstream stopped-velocity feedback**,
+before another full-route attempt. The original geometry assignment below is
+historical context; do not rerun it or choose another model/reference remedy
+as if the distributed-contact checkpoint had not occurred. Stop for review
+before changing localization behavior, feedback sources, defaults or criteria.
+
+Latest continuation, December 23: [velocity cause investigation and fix proposal](navigation_component_d_velocity_cause_report.md).
+The user authorized investigation until a cause and concrete proposal could be
+supported. Passive filter traces now locate the remaining false velocity in
+Point-LIO's gravity projection through erroneous tilt, with LiDAR corrections
+counteracting propagation while velocity remains biased. This persists with
+complete 1,000 Hz IMU receipt; neither increased rate, interval averaging,
+larger queues nor fixed ideal bias/gravity calibration alone is a fix.
+Stock 100 Hz acceleration aliasing and five-message IMU queue losses are also
+measured, separate input defects. The report preserves all eleven diagnostics,
+including setup/clock failures and unsuccessful counterfactuals.
+
+**Proposal only:** an opt-in, covariance-aware wheel-aided low-speed velocity
+measurement inside localization, with zero-velocity updates only at independently
+qualified rest and explicit LiDAR/IMU/slip/freshness checks. Preserve canonical
+frames, timestamps and guards; do not overwrite outgoing twist or infer rest
+from commands. No production estimator, output patch, sensor configuration or
+default changed. Review this measurement/estimator architecture before implementing
+it; the diagnostic artifacts are not an adopted fix. D remains PARTIAL / not accepted.
+
 ## Assignment and first action
 
 Continue **Component D fixes only**, preserving the entire uncommitted worktree
