@@ -1,5 +1,12 @@
 # Navigation Component D remediation: fresh-agent handoff
 
+**Current restart, December 23, 2026:** use the
+[clock-delivery fresh-agent handoff](navigation_component_d_clock_delivery_handoff.md).
+The approved opt-in wheel-aided filter and subsequent repairs are implemented;
+static gates pass, but the lane fails on input delivery. D remains PARTIAL / not
+accepted. The geometry-first assignment, old approval wording and dirty-file
+inventory below are historical; do not restart them as the current task.
+
 December 22, 2026. Repository: `/home/adi-sath/Payload26_27`, branch
 `navigation`, HEAD `b78751de36eb99aa70eae23a8438a083112f3d2e`.
 

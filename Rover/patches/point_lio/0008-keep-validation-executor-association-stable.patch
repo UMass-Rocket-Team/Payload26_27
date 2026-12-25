@@ -1,0 +1,40 @@
+--- a/src/laserMapping.cpp
++++ b/src/laserMapping.cpp
+@@ -867,14 +867,26 @@
+ //------------------------------------------------------------------------------------------------------
+     signal(SIGINT, SigHandle);
+     rclcpp::Rate rate(5000);
++    // Validation intake has its own executor. Keep the main node's callback
++    // association stable instead of repeatedly attaching/removing it while
++    // another executor is consuming its explicitly assigned IMU group.
++    std::unique_ptr<rclcpp::executors::SingleThreadedExecutor> validation_executor;
++    if (rover_validation->profile()) {
++        validation_executor.reset(new rclcpp::executors::SingleThreadedExecutor);
++        validation_executor->add_node(nh);
++    }
+     while (rclcpp::ok()) {
+         rover_validation->stage(1);
+         if (flg_exit) break;
+         //ros::spinOnce();
+-        rclcpp::executors::SingleThreadedExecutor executor;
+-        executor.add_node(nh);
++        std::unique_ptr<rclcpp::executors::SingleThreadedExecutor> legacy_executor;
++        if (!validation_executor) {
++            legacy_executor.reset(new rclcpp::executors::SingleThreadedExecutor);
++            legacy_executor->add_node(nh);
++        }
+         rover_validation->stage(2);
+-        executor.spin_some(); // 处理当前可用的回调
++        if (validation_executor) validation_executor->spin_some();
++        else legacy_executor->spin_some();
+         rover_validation->stage(3);
+         if (rover_validation->profile()) {
+             for (const auto &message : rover_validation->drain()) imu_cbk(message);
+@@ -1400,6 +1412,7 @@
+     fout_out.close();
+     fout_imu_pbp.close();
+ 
++    validation_executor.reset();
+     rover_validation.reset();
+     return 0;
+ }

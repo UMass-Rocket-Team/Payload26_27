@@ -1,0 +1,39 @@
+diff --git a/include/rover_wheel_runtime.hpp b/include/rover_wheel_runtime.hpp
+index bd00e44..935fc42 100644
+--- a/include/rover_wheel_runtime.hpp
++++ b/include/rover_wheel_runtime.hpp
+@@ -20,6 +20,7 @@ class Runtime {
+   void receive(const sensor_msgs::msg::Imu::SharedPtr &message);
+   std::vector<sensor_msgs::msg::Imu::SharedPtr> drain();
+   void buffer_size(size_t count);
++  void lidar_buffer_size(size_t count);
+   void integrated(int64_t stamp, double state_time, double dt);
+   void scan(const sensor_msgs::msg::PointCloud2 &message);
+   Observation observation(double filter_time);
+diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
+index a3513c7..f321eb6 100644
+--- a/src/laserMapping.cpp
++++ b/src/laserMapping.cpp
+@@ -201,6 +201,10 @@ void lasermap_fov_segment() {
+ }
+ 
+ void standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::SharedPtr msg) {
++    if (rover_validation && rover_validation->profile()) {
++        rover_validation->lidar_buffer_size(lidar_buffer.size()+1);
++        if (!rover_validation->healthy()) return;
++    }
+     if (rover_validation) rover_validation->scan(*msg);
+     mtx_buffer.lock();
+     scan_count++;
+diff --git a/src/rover_wheel_runtime.cpp b/src/rover_wheel_runtime.cpp
+index c8e7b57..e60434e 100644
+--- a/src/rover_wheel_runtime.cpp
++++ b/src/rover_wheel_runtime.cpp
+@@ -139,6 +139,7 @@ std::vector<sensor_msgs::msg::Imu::SharedPtr> Runtime::drain() {
+   while(!p.pending_scans.empty()){p.process_scan(p.pending_scans.front());p.pending_scans.pop_front();}
+   return out;
+ }
++void Runtime::lidar_buffer_size(size_t count) {if(profile()&&count>8)impl_->fail("filter LiDAR buffer overflow");}
+ void Runtime::buffer_size(size_t count) {if(profile()&&count>256)impl_->fail("filter IMU buffer overflow");}
+ void Runtime::integrated(int64_t t,double time,double dt) {
+   if(!profile())return;auto &p=*impl_;std::lock_guard<std::mutex> lock(p.mutex);

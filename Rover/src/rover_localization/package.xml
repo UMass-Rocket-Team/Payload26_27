@@ -14,6 +14,9 @@
   <exec_depend>point_lio</exec_depend>
   <test_depend>ament_cmake_gtest</test_depend>
   <test_depend>ament_cmake_pytest</test_depend>
+  <test_depend>pcl_ros</test_depend>
+  <test_depend>pcl_conversions</test_depend>
+  <test_depend>sensor_msgs</test_depend>
   <test_depend>rclpy</test_depend>
   <test_depend>rosgraph_msgs</test_depend>
   <test_depend>tf2_msgs</test_depend>

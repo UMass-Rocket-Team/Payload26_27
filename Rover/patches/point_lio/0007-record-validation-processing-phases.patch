@@ -1,0 +1,135 @@
+--- a/include/rover_wheel_runtime.hpp
++++ b/include/rover_wheel_runtime.hpp
+@@ -15,6 +15,7 @@
+   bool enabled() const;
+   bool profile() const;
+   bool healthy() const;
++  void stage(int phase);
+   rclcpp::SubscriptionOptions imu_options();
+   rclcpp::QoS imu_qos() const;
+   void receive(const sensor_msgs::msg::Imu::SharedPtr &message);
+--- a/src/rover_wheel_runtime.cpp
++++ b/src/rover_wheel_runtime.cpp
+@@ -10,17 +10,22 @@
+ #include <iomanip>
+ #include <mutex>
+ #include <thread>
++#include <ctime>
+ 
+ namespace rover_wheel {
+ static int64_t steady_now() {
+   return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+ }
+ static int64_t stamp(const builtin_interfaces::msg::Time &t) {return int64_t(t.sec)*1000000000+t.nanosec;}
++static int64_t cpu_now(clockid_t clock) {timespec t;clock_gettime(clock,&t);return int64_t(t.tv_sec)*1000000000+t.tv_nsec;}
+ struct Runtime::Impl {
+   rclcpp::Node::SharedPtr node;Config c;bool enabled=false,profile=false;
+   std::atomic<bool> healthy{true};
+   std::atomic<bool> admitted{false};
+   InputAdmission admission{steady_now()};
++  std::atomic<int> phase{0};
++  std::atomic<int64_t> phase_wall{0},phase_cpu{0};clockid_t main_cpu;
++  std::ofstream scheduling;
+   std::unique_ptr<Evidence> evidence;
+   rclcpp::CallbackGroup::SharedPtr group;
+   std::unique_ptr<rclcpp::executors::SingleThreadedExecutor> executor;
+@@ -44,7 +49,11 @@
+   M3 imu_from_lidar=M3::Identity();V3 imu_lidar_offset=V3::Zero();
+   std::string lidar_frame;
+   void fail(const char *reason) {
+-    if(healthy.exchange(false)) RCLCPP_ERROR(node->get_logger(),"Wheel validation profile unavailable: %s",reason);
++    if(healthy.exchange(false)) {
++      scheduling<<"failure,"<<phase<<','<<phase_wall<<','<<steady_now()<<','<<cpu_now(main_cpu)-phase_cpu<<','<<node->now().nanoseconds()<<'\n';
++      scheduling.flush();
++      RCLCPP_ERROR(node->get_logger(),"Wheel validation profile unavailable: %s (phase=%d)",reason,phase.load());
++    }
+   }
+   template<class T> T param(const std::string &key,const T &value) {
+     return node->declare_parameter<T>("rover_wheel_aid."+key,value);
+@@ -66,6 +75,9 @@
+   if(directory.empty()) throw std::invalid_argument("validation log directory required");
+   p.imu_log.open(directory+"/imu-fidelity.csv");p.events.open(directory+"/wheel-aid.csv");
+   p.geometry.open(directory+"/geometry.csv");
++  p.scheduling.open(directory+"/scheduling.csv");pthread_getcpuclockid(pthread_self(),&p.main_cpu);
++  p.phase_wall=steady_now();p.phase_cpu=cpu_now(p.main_cpu);
++  p.scheduling<<"event,phase,start_ns,end_ns,cpu_ns,ros_ns\n";
+   if(!p.imu_log||!p.events||!p.geometry) throw std::invalid_argument("cannot open validation logs");
+   p.imu_log<<"event,stamp_ns,receipt_ns,processing_ns,ros_ns,queue,state_time,dt\n";
+   p.events<<"event,stamp_ns,reason,kind,speed,variance,before_x,before_y,before_z,after_x,after_y,after_z\n";
+@@ -111,6 +123,15 @@
+ bool Runtime::enabled() const{return impl_->enabled;}
+ bool Runtime::profile() const{return impl_->profile;}
+ bool Runtime::healthy() const{return impl_->healthy.load()&&(!impl_->profile||impl_->admitted.load());}
++void Runtime::stage(int phase) {
++  auto &p=*impl_;if(!p.profile)return;
++  const int64_t wall=steady_now(),cpu=cpu_now(p.main_cpu),previous=p.phase_wall.exchange(wall),used=p.phase_cpu.exchange(cpu);
++  const int old=p.phase.exchange(phase);
++  if(wall-previous>20000000) {
++    std::lock_guard<std::mutex> lock(p.mutex);
++    p.scheduling<<"duration,"<<old<<','<<previous<<','<<wall<<','<<cpu-used<<','<<p.node->now().nanoseconds()<<'\n';
++  }
++}
+ const Config &Runtime::config() const{return impl_->c;}
+ rclcpp::SubscriptionOptions Runtime::imu_options() {rclcpp::SubscriptionOptions o;if(profile())o.callback_group=impl_->group;return o;}
+ rclcpp::QoS Runtime::imu_qos() const {return profile()?rclcpp::SensorDataQoS().keep_last(256):rclcpp::SensorDataQoS();}
+--- a/src/laserMapping.cpp
++++ b/src/laserMapping.cpp
+@@ -868,11 +868,14 @@
+     signal(SIGINT, SigHandle);
+     rclcpp::Rate rate(5000);
+     while (rclcpp::ok()) {
++        rover_validation->stage(1);
+         if (flg_exit) break;
+         //ros::spinOnce();
+         rclcpp::executors::SingleThreadedExecutor executor;
+         executor.add_node(nh);
++        rover_validation->stage(2);
+         executor.spin_some(); // 处理当前可用的回调
++        rover_validation->stage(3);
+         if (rover_validation->profile()) {
+             for (const auto &message : rover_validation->drain()) imu_cbk(message);
+             rover_validation->buffer_size(imu_deque.size());
+@@ -880,6 +883,7 @@
+         }
+ 
+         if (sync_packages(Measures)) {
++            rover_validation->stage(4);
+             if (flg_first_scan) {
+                 first_lidar_time = Measures.lidar_beg_time;
+                 flg_first_scan = false;
+@@ -1266,6 +1270,7 @@
+                     }
+ 
+                     if (rover_validation->enabled()) {
++                        rover_validation->stage(5);
+                         auto observation = rover_validation->observation(time_current);
+                         if (observation.kind != rover_wheel::Observation::Unavailable) {
+                             state_input candidate = kf_input.x_;
+@@ -1276,6 +1281,7 @@
+                             if (applied) { kf_input.change_x(candidate); kf_input.change_P(covariance); }
+                             rover_validation->result(observation, applied, before, kf_input.x_.vel);
+                         }
++                        rover_validation->stage(4);
+                     }
+ 
+                     solve_start = omp_get_wtime();
+@@ -1328,7 +1334,9 @@
+             t3 = omp_get_wtime();
+ 
+             if (feats_down_size > 4) {
++                rover_validation->stage(6);
+                 map_incremental();
++                rover_validation->stage(4);
+             }
+ 
+             t5 = omp_get_wtime();
+@@ -1376,7 +1384,9 @@
+                 dump_lio_state_to_log(fp);
+             }
+         }
++        rover_validation->stage(7);
+         rate.sleep();
++        rover_validation->stage(8);
+     }
+     //--------------------------save map-----------------------------------
+     /* 1. make sure you have enough memories

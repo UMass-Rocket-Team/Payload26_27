@@ -1,0 +1,375 @@
+--- /dev/null
++++ b/include/rover_input_admission.hpp
+@@ -0,0 +1,48 @@
++#pragma once
++#include <cstdint>
++
++namespace rover_wheel {
++// Simulation validation startup only. No samples are retained here. Data seen
++// before the admission fence are explicitly unqualified, never filter input.
++class InputAdmission {
++ public:
++  enum Phase { WaitClock, WaitSensors, Active, Failed };
++  static constexpr int64_t age_ns = 150000000;
++  static constexpr int64_t startup_ns = 5000000000;
++  explicit InputAdmission(int64_t created) : created_(created) {}
++  bool clock(int64_t now, int64_t steady) {
++    if (phase == Failed) return false;
++    if (now < 0 || (last_clock_ > 0 && now < last_clock_)) {
++      phase = Failed; reason = "clock rewind; new estimator instance required"; return false;
++    }
++    last_clock_ = now;
++    if (phase != Active && steady - created_ > startup_ns) {
++      phase = Failed; reason = "startup sensor quorum timeout"; return false;
++    }
++    if (now > 0 && phase == WaitClock) phase = WaitSensors;
++    return true;
++  }
++  void scan(int64_t stamp, int64_t receipt, int64_t now, int64_t steady, bool layout) {
++    if (!clock(now, steady) || phase != WaitSensors) return;
++    if (layout && fresh(stamp, receipt, now, steady)) {
++      scan_stamp_ = stamp; scan_receipt_ = receipt;
++    }
++  }
++  bool imu(int64_t stamp, int64_t receipt, int64_t now, int64_t steady, bool finite) {
++    if (!clock(now, steady)) return false;
++    if (phase == Active) return true;
++    if (phase != WaitSensors || !finite || !fresh(stamp, receipt, now, steady) ||
++        !fresh(scan_stamp_, scan_receipt_, now, steady) || stamp < scan_stamp_) return false;
++    first_stamp = stamp; phase = Active; reason = "admitted fresh clock and sensors"; return true;
++  }
++  Phase phase = WaitClock;
++  int64_t first_stamp = 0;
++  const char *reason = "waiting for clock and sensors";
++ private:
++  static bool fresh(int64_t stamp, int64_t receipt, int64_t now, int64_t steady) {
++    return stamp > 0 && receipt > 0 && now >= stamp && steady >= receipt &&
++           now - stamp <= age_ns && steady - receipt <= age_ns;
++  }
++  int64_t created_, last_clock_ = 0, scan_stamp_ = 0, scan_receipt_ = 0;
++};
++} // namespace rover_wheel
+--- a/include/rover_scan_motion.hpp
++++ b/include/rover_scan_motion.hpp
+@@ -12,21 +12,47 @@
+   Eigen::Isometry3d transform=Eigen::Isometry3d::Identity(); // end lidar -> start lidar
+   double sigma_m=0,rms=0,condition=0;
+   int matches=0;
++  int normals=0, expanded_normals=0;
+ };
++struct PlaneSupport {
++  V3 normal=V3::Zero();
++  int count=0;
++};
++inline PlaneSupport plane_support(const Cloud &cloud, pcl::KdTreeFLANN<pcl::PointXYZ> &tree, size_t index) {
++  PlaneSupport out;
++  std::vector<int> ids(32); std::vector<float> distances(32);
++  const int found=tree.nearestKSearch(cloud[index],32,ids,distances);
++  // A larger neighborhood can span scan rings instead of fitting one nearly
++  // collinear ring. No radius/rank/planarity guard is relaxed. Every selected
++  // support point must additionally lie within 1 cm of the fitted plane.
++  for(int count : {8,16,32}) {
++    if(found<count || distances[count-1]>.75*.75) break;
++    V3 mean=V3::Zero();
++    for(int k=0;k<count;++k) mean+=cloud[ids[k]].getVector3fMap().cast<double>()/count;
++    M3 cov=M3::Zero();
++    for(int k=0;k<count;++k) {
++      V3 d=cloud[ids[k]].getVector3fMap().cast<double>()-mean;cov+=d*d.transpose()/count;
++    }
++    Eigen::SelfAdjointEigenSolver<M3> eig(cov);
++    if(eig.info()!=Eigen::Success || eig.eigenvalues()[1]<1e-5 ||
++       eig.eigenvalues()[0]>eig.eigenvalues()[1]*.05) continue;
++    const V3 normal=eig.eigenvectors().col(0);
++    bool supported=true;
++    for(int k=0;k<count;++k)
++      if(std::abs(normal.dot(cloud[ids[k]].getVector3fMap().cast<double>()-mean))>.01) supported=false;
++    if(supported) {out.normal=normal;out.count=count;return out;}
++  }
++  return out;
++}
+ inline Registration register_scans(const Cloud::ConstPtr &start,const Cloud::ConstPtr &end) {
+   Registration out;
+   if(!start||!end||start->size()<80||end->size()<80||start->size()>4096||end->size()>4096) return out;
+   pcl::KdTreeFLANN<pcl::PointXYZ> tree;tree.setInputCloud(start);
+   std::vector<V3,Eigen::aligned_allocator<V3>> normals(start->size(),V3::Zero());
+-  std::vector<int> ids(8);std::vector<float> distances(8);
++  std::vector<int> ids(1);std::vector<float> distances(1);
+   for(size_t i=0;i<start->size();++i) {
+-    if(tree.nearestKSearch((*start)[i],8,ids,distances)!=8||distances[7]>.75*.75) continue;
+-    V3 mean=V3::Zero();for(int id:ids) mean+=(*start)[id].getVector3fMap().cast<double>()/8.;
+-    M3 cov=M3::Zero();for(int id:ids) {V3 d=(*start)[id].getVector3fMap().cast<double>()-mean;cov+=d*d.transpose()/8.;}
+-    Eigen::SelfAdjointEigenSolver<M3> eig(cov);
+-    if(eig.info()!=Eigen::Success||eig.eigenvalues()[1]<1e-5||
+-       eig.eigenvalues()[0]>eig.eigenvalues()[1]*.05) continue;
+-    normals[i]=eig.eigenvectors().col(0);
++    auto support=plane_support(*start,tree,i);normals[i]=support.normal;
++    if(support.count) {++out.normals;if(support.count>8)++out.expanded_normals;}
+   }
+   Eigen::Matrix<double,6,6> h;Eigen::Matrix<double,6,1> b;
+   bool converged=false;double squared=0;
+--- a/include/rover_wheel_runtime.hpp
++++ b/include/rover_wheel_runtime.hpp
+@@ -22,7 +22,8 @@
+   void buffer_size(size_t count);
+   void lidar_buffer_size(size_t count);
+   void integrated(int64_t stamp, double state_time, double dt);
+-  void scan(const sensor_msgs::msg::PointCloud2 &message);
++  void receive_scan(const sensor_msgs::msg::PointCloud2::SharedPtr &message);
++  std::vector<sensor_msgs::msg::PointCloud2::SharedPtr> drain_scans();
+   Observation observation(double filter_time);
+   const Config &config() const;
+   void result(const Observation&,bool applied,const V3 &before,const V3 &after);
+--- a/src/rover_wheel_runtime.cpp
++++ b/src/rover_wheel_runtime.cpp
+@@ -1,5 +1,6 @@
+ #include "rover_wheel_runtime.hpp"
+ #include "rover_scan_motion.hpp"
++#include "rover_input_admission.hpp"
+ #include <sensor_msgs/msg/joint_state.hpp>
+ #include <sensor_msgs/point_cloud2_iterator.hpp>
+ #include <atomic>
+@@ -18,6 +19,8 @@
+ struct Runtime::Impl {
+   rclcpp::Node::SharedPtr node;Config c;bool enabled=false,profile=false;
+   std::atomic<bool> healthy{true};
++  std::atomic<bool> admitted{false};
++  InputAdmission admission{steady_now()};
+   std::unique_ptr<Evidence> evidence;
+   rclcpp::CallbackGroup::SharedPtr group;
+   std::unique_ptr<rclcpp::executors::SingleThreadedExecutor> executor;
+@@ -25,13 +28,18 @@
+   rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr wheels;
+   struct Receipt {sensor_msgs::msg::Imu::SharedPtr msg;int64_t receipt;};
+   std::mutex mutex;std::deque<Receipt> queue;
+-  std::ofstream imu_log,events;int64_t last_received=0,last_drained=0,last_clock=0;
++  std::ofstream imu_log,events,geometry;int64_t last_received=0,last_drained=0,last_clock=0;
++  size_t filter_peak=0;
+   int64_t scan_stamp=0,scan_receipt=0,last_scan=0,epoch=0,gyro_last=0;
+   V3 previous_gyro=V3::Zero();double max_gyro=0;
+   std::deque<std::pair<int64_t,double>> gyro_history;
+   Cloud::Ptr anchor;
+-  std::deque<sensor_msgs::msg::PointCloud2> pending_scans;
+-  void process_scan(const sensor_msgs::msg::PointCloud2 &m);
++  struct ScanReceipt {sensor_msgs::msg::PointCloud2::SharedPtr msg;int64_t receipt;};
++  struct WheelReceipt {sensor_msgs::msg::JointState::SharedPtr msg;int64_t receipt;};
++  std::deque<ScanReceipt> pending_scans;
++  std::deque<WheelReceipt> pending_wheels;
++  int64_t last_wheel=0;
++  void process_scan(const sensor_msgs::msg::PointCloud2 &m,int64_t receipt);
+   std::deque<Motion> motions;
+   M3 imu_from_lidar=M3::Identity();V3 imu_lidar_offset=V3::Zero();
+   std::string lidar_frame;
+@@ -57,10 +65,13 @@
+   const std::string directory=p.param<std::string>("log_directory","");
+   if(directory.empty()) throw std::invalid_argument("validation log directory required");
+   p.imu_log.open(directory+"/imu-fidelity.csv");p.events.open(directory+"/wheel-aid.csv");
+-  if(!p.imu_log||!p.events) throw std::invalid_argument("cannot open validation logs");
++  p.geometry.open(directory+"/geometry.csv");
++  if(!p.imu_log||!p.events||!p.geometry) throw std::invalid_argument("cannot open validation logs");
+   p.imu_log<<"event,stamp_ns,receipt_ns,processing_ns,ros_ns,queue,state_time,dt\n";
+   p.events<<"event,stamp_ns,reason,kind,speed,variance,before_x,before_y,before_z,after_x,after_y,after_z\n";
+-  p.imu_log<<std::setprecision(17);p.events<<std::setprecision(17);
++  p.geometry<<"begin_ns,end_ns,receipt_begin_ns,receipt_end_ns,points,normals,expanded_normals,matches,condition,rms,sigma_m,valid\n";
++  p.imu_log<<std::setprecision(17);p.events<<std::setprecision(17);p.geometry<<std::setprecision(17);
++  p.lidar_frame=p.param<std::string>("lidar_frame","lidar_link");
+   p.group=node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive,false);
+   p.executor.reset(new rclcpp::executors::SingleThreadedExecutor);
+   p.executor->add_callback_group(p.group,node->get_node_base_interface());
+@@ -83,29 +94,47 @@
+      std::abs(p.imu_from_lidar.determinant()-1)>1e-9||!p.imu_lidar_offset.allFinite())
+     throw std::invalid_argument("invalid lidar transform");
+   if(!p.param<bool>("instantaneous_lidar",false)) throw std::invalid_argument("explicit instantaneous simulation scan profile required");
+-  p.lidar_frame=p.param<std::string>("lidar_frame","lidar_link");
+   p.wheels=node->create_subscription<sensor_msgs::msg::JointState>("/joint_states",rclcpp::SensorDataQoS().keep_last(128),
+     [&p](const sensor_msgs::msg::JointState::SharedPtr m) {
+-      int64_t now=p.node->now().nanoseconds(),receipt=steady_now();
+-      if(!p.evidence->add(m->name,m->velocity,stamp(m->header.stamp),receipt,now,receipt,p.epoch))
+-        p.events<<"wheel,"<<stamp(m->header.stamp)<<','<<p.evidence->reason<<",0,0,0,0,0,0,0,0,0\n";
++      const int64_t receipt=steady_now();
++      if(!p.admitted||!p.healthy) return;
++      if(p.pending_wheels.size()>=128) {
++        p.motion_reset();p.pending_wheels.clear();
++        p.events<<"wheel,"<<stamp(m->header.stamp)<<",wheel intake overflow,0,0,0,0,0,0,0,0,0\n";
++        return;
++      }
++      p.pending_wheels.push_back({m,receipt});
+     });
+   p.thread=std::thread([&p](){p.executor->spin();});
+ }
+ Runtime::~Runtime() {if(impl_->executor)impl_->executor->cancel();if(impl_->thread.joinable())impl_->thread.join();}
+ bool Runtime::enabled() const{return impl_->enabled;}
+ bool Runtime::profile() const{return impl_->profile;}
+-bool Runtime::healthy() const{return impl_->healthy.load();}
++bool Runtime::healthy() const{return impl_->healthy.load()&&(!impl_->profile||impl_->admitted.load());}
+ const Config &Runtime::config() const{return impl_->c;}
+ rclcpp::SubscriptionOptions Runtime::imu_options() {rclcpp::SubscriptionOptions o;if(profile())o.callback_group=impl_->group;return o;}
+ rclcpp::QoS Runtime::imu_qos() const {return profile()?rclcpp::SensorDataQoS().keep_last(256):rclcpp::SensorDataQoS();}
+ void Runtime::receive(const sensor_msgs::msg::Imu::SharedPtr &m) {
+   auto &p=*impl_;const int64_t t=stamp(m->header.stamp),receipt=steady_now();
+   std::lock_guard<std::mutex> lock(p.mutex);
+-  p.imu_log<<"receive,"<<t<<','<<receipt<<','<<receipt<<",0,"<<p.queue.size()<<",0,0\n";
++  const int64_t now=p.node->now().nanoseconds();
++  const bool finite=std::isfinite(m->linear_acceleration.x)&&std::isfinite(m->linear_acceleration.y)&&std::isfinite(m->linear_acceleration.z)&&
++                    std::isfinite(m->angular_velocity.x)&&std::isfinite(m->angular_velocity.y)&&std::isfinite(m->angular_velocity.z);
++  if(!p.healthy) {
++    p.imu_log<<"unavailable_receive,"<<t<<','<<receipt<<','<<receipt<<','<<now<<",0,0,0\n";return;
++  }
++  if(!p.admitted) {
++    const bool ready=p.admission.imu(t,receipt,now,receipt,finite);
++    if(p.admission.phase==InputAdmission::Failed)p.fail(p.admission.reason);
++    if(!ready) {
++      p.imu_log<<"pre_admission,"<<t<<','<<receipt<<','<<receipt<<','<<now<<",0,0,0\n";return;
++    }
++    p.admitted=true;
++    p.imu_log<<"admission,"<<t<<','<<receipt<<','<<receipt<<','<<now<<",0,0,0\n";
++  }
++  p.imu_log<<"receive,"<<t<<','<<receipt<<','<<receipt<<','<<now<<','<<p.queue.size()<<",0,0\n";
+   if(t<=0||(p.last_received&&std::abs(t-p.last_received-1000000)>2))p.fail("IMU gap or ordering");
+-  if(!std::isfinite(m->linear_acceleration.x)||!std::isfinite(m->linear_acceleration.y)||!std::isfinite(m->linear_acceleration.z)||
+-     !std::isfinite(m->angular_velocity.x)||!std::isfinite(m->angular_velocity.y)||!std::isfinite(m->angular_velocity.z))p.fail("nonfinite IMU");
++  if(!finite)p.fail("nonfinite IMU");
+   p.last_received=t;
+   if(p.queue.size()>=256){p.fail("IMU intake overflow");return;}
+   p.queue.push_back({m,receipt});
+@@ -113,7 +142,10 @@
+ std::vector<sensor_msgs::msg::Imu::SharedPtr> Runtime::drain() {
+   auto &p=*impl_;std::vector<sensor_msgs::msg::Imu::SharedPtr> out;
+   if(!p.profile)return out;
+-  int64_t now=p.node->now().nanoseconds(),steady=steady_now();
++  int64_t now,steady;
++  {std::lock_guard<std::mutex> lock(p.mutex);
++   now=p.node->now().nanoseconds();steady=steady_now();
++   if(!p.admission.clock(now,steady))p.fail(p.admission.reason);}
+   if(p.last_clock&&now<p.last_clock){p.motion_reset();p.fail("clock rewind; new estimator instance required");}
+   p.last_clock=now;
+   {std::lock_guard<std::mutex> lock(p.mutex);
+@@ -136,23 +168,81 @@
+     if(p.healthy)out.push_back(r.msg);
+   }
+   }
+-  while(!p.pending_scans.empty()){p.process_scan(p.pending_scans.front());p.pending_scans.pop_front();}
++  // Wheel and scan messages can precede this node's matching /clock callback.
++  // Hold only unvalidated inputs, with their original receipts and fixed age.
++  while(!p.pending_wheels.empty()) {
++    auto r=p.pending_wheels.front();const int64_t t=stamp(r.msg->header.stamp);
++    now=p.node->now().nanoseconds();steady=steady_now();
++    if(t>now&&steady-r.receipt<=p.c.max_age_ns)break;
++    p.pending_wheels.pop_front();
++    if(p.healthy&&p.evidence->add(r.msg->name,r.msg->velocity,t,r.receipt,now,steady,p.epoch))p.last_wheel=t;
++    else p.events<<"wheel,"<<t<<','<<p.evidence->reason<<",0,0,0,0,0,0,0,0,0\n";
++  }
++  if(!p.healthy)out.clear();
+   return out;
+ }
+ void Runtime::lidar_buffer_size(size_t count) {if(profile()&&count>8)impl_->fail("filter LiDAR buffer overflow");}
+-void Runtime::buffer_size(size_t count) {if(profile()&&count>256)impl_->fail("filter IMU buffer overflow");}
++void Runtime::buffer_size(size_t count) {
++  if(!profile())return;auto &p=*impl_;
++  if(count>p.filter_peak) {
++    p.filter_peak=count;std::lock_guard<std::mutex> lock(p.mutex);
++    p.imu_log<<"filter_buffer,"<<p.last_drained<<",0,"<<steady_now()<<','<<p.node->now().nanoseconds()<<','<<count<<",0,0\n";
++  }
++  if(count>256)p.fail("filter IMU buffer overflow");
++}
+ void Runtime::integrated(int64_t t,double time,double dt) {
+   if(!profile())return;auto &p=*impl_;std::lock_guard<std::mutex> lock(p.mutex);
+   p.imu_log<<"integrated,"<<t<<",0,"<<steady_now()<<','<<p.node->now().nanoseconds()<<",0,"<<time<<','<<dt<<'\n';
+ }
+-void Runtime::scan(const sensor_msgs::msg::PointCloud2 &m) {
+-  auto &p=*impl_;if(!p.enabled)return;
++void Runtime::receive_scan(const sensor_msgs::msg::PointCloud2::SharedPtr &m) {
++  auto &p=*impl_;const int64_t t=stamp(m->header.stamp),receipt=steady_now();
++  std::lock_guard<std::mutex> lock(p.mutex);const int64_t now=p.node->now().nanoseconds();
++  if(!p.healthy)return;
++  if(!p.admitted) {
++    bool layout=m->header.frame_id==p.lidar_frame&&!m->is_bigendian&&m->width&&m->height&&
++      size_t(m->width)*m->height>=80&&size_t(m->width)*m->height<=4096&&m->point_step&&
++      m->row_step==size_t(m->width)*m->point_step&&m->data.size()>=size_t(m->row_step)*m->height;
++    std::set<std::string> names;int coordinates=0;
++    for(const auto &f:m->fields) {
++      if(!names.insert(f.name).second)layout=false;
++      if(f.name=="x"||f.name=="y"||f.name=="z") {
++        ++coordinates;if(f.datatype!=sensor_msgs::msg::PointField::FLOAT32||f.count!=1||size_t(f.offset)+4>m->point_step)layout=false;
++      }
++    }
++    p.admission.scan(t,receipt,now,receipt,layout&&coordinates==3);
++    if(p.admission.phase==InputAdmission::Failed)p.fail(p.admission.reason);
++    p.imu_log<<"pre_admission_scan,"<<t<<','<<receipt<<','<<receipt<<','<<now<<",0,0,0\n";
++    return;
++  }
++  if(t<p.admission.first_stamp) {
++    p.imu_log<<"pre_epoch_scan,"<<t<<','<<receipt<<','<<receipt<<','<<now<<",0,0,0\n";return;
++  }
++  p.imu_log<<"scan_receive,"<<t<<','<<receipt<<','<<receipt<<','<<now<<','<<p.pending_scans.size()<<",0,0\n";
+   if(p.pending_scans.size()>=8){p.fail("raw scan overflow");return;}
+-  p.pending_scans.push_back(m);
+-}
+-void Runtime::Impl::process_scan(const sensor_msgs::msg::PointCloud2 &m) {
++  p.pending_scans.push_back({m,receipt});
++}
++std::vector<sensor_msgs::msg::PointCloud2::SharedPtr> Runtime::drain_scans() {
++  auto &p=*impl_;std::vector<sensor_msgs::msg::PointCloud2::SharedPtr> out;
++  while(!p.pending_scans.empty()&&p.admitted&&p.healthy) {
++    auto r=p.pending_scans.front();const int64_t t=stamp(r.msg->header.stamp);
++    const int64_t now=p.node->now().nanoseconds(),steady=steady_now();
++    if(steady-r.receipt>p.c.max_age_ns||now-t>p.c.max_age_ns){p.fail("raw scan processing age");break;}
++    if(t>now||p.last_drained<t)break;
++    // Keep the filter at this acquisition boundary until causal wheel samples
++    // bracket it, for at most the existing 20 ms alignment allowance. Missing
++    // wheels then make aiding unavailable; they never manufacture a zero.
++    if(p.enabled&&p.last_wheel<t&&steady-r.receipt<p.c.max_alignment_ns&&now-t<p.c.max_alignment_ns)break;
++    p.pending_scans.pop_front();
++    {std::lock_guard<std::mutex> lock(p.mutex);
++     p.imu_log<<"scan_callback,"<<t<<','<<r.receipt<<','<<steady<<','<<now<<','<<p.pending_scans.size()<<",0,0\n";}
++    if(p.enabled)p.process_scan(*r.msg,r.receipt);
++    if(p.healthy)out.push_back(r.msg);
++  }
++  return out;
++}
++void Runtime::Impl::process_scan(const sensor_msgs::msg::PointCloud2 &m,int64_t receipt) {
+   auto &p=*this;if(!p.enabled||!p.healthy)return;
+-  int64_t t=stamp(m.header.stamp),receipt=steady_now(),now=p.node->now().nanoseconds();
++  int64_t t=stamp(m.header.stamp),now=p.node->now().nanoseconds();
+   if(t<=p.last_scan||t>now||now-t>p.c.max_age_ns||m.header.frame_id!=p.lidar_frame||
+      m.is_bigendian||size_t(m.width)*m.height>4096||m.data.size()<size_t(m.row_step)*m.height){p.motion_reset();return;}
+   p.last_scan=t;
+@@ -189,6 +279,8 @@
+   motion.receipt_end=receipt;motion.epoch=p.epoch;motion.max_gyro=0;
+   for(const auto &g:p.gyro_history)if(g.first>=motion.begin&&g.first<=motion.end)motion.max_gyro=std::max(motion.max_gyro,g.second);
+   auto fit=register_scans(p.anchor,cloud);
++  p.geometry<<p.scan_stamp<<','<<t<<','<<p.scan_receipt<<','<<receipt<<','<<cloud->size()<<','
++            <<fit.normals<<','<<fit.expanded_normals<<','<<fit.matches<<','<<fit.condition<<','<<fit.rms<<','<<fit.sigma_m<<','<<fit.valid<<'\n';
+   double dt=double(t-p.scan_stamp)*1e-9;
+   // Transform relative lidar motion to body-origin displacement at the end.
+   V3 lidar_to_body=p.imu_from_lidar.transpose()*(p.c.imu_to_body-p.imu_lidar_offset);
+--- a/src/laserMapping.cpp
++++ b/src/laserMapping.cpp
+@@ -205,7 +205,6 @@
+         rover_validation->lidar_buffer_size(lidar_buffer.size()+1);
+         if (!rover_validation->healthy()) return;
+     }
+-    if (rover_validation) rover_validation->scan(*msg);
+     mtx_buffer.lock();
+     scan_count++;
+     double preprocess_start_time = omp_get_wtime();
+@@ -807,7 +806,11 @@
+     // if (p_pre->lidar_type == AVIA) {
+     //     sub_pcl_livox_ = nh->create_subscription<livox_ros_driver2::msg::CustomMsg>(lid_topic, 20, livox_pcl_cbk);
+     // } else {
+-    sub_pcl = nh->create_subscription<sensor_msgs::msg::PointCloud2>(lid_topic, rclcpp::SensorDataQoS(), standard_pcl_cbk);
++    sub_pcl = nh->create_subscription<sensor_msgs::msg::PointCloud2>(lid_topic, rclcpp::SensorDataQoS(),
++        [](const sensor_msgs::msg::PointCloud2::SharedPtr msg) {
++            if (rover_validation->profile()) rover_validation->receive_scan(msg);
++            else standard_pcl_cbk(msg);
++        });
+     // }
+     auto sub_imu = nh->create_subscription<sensor_msgs::msg::Imu>(imu_topic, rover_validation->imu_qos(),
+         [](const sensor_msgs::msg::Imu::SharedPtr msg) {
+@@ -873,6 +876,7 @@
+         if (rover_validation->profile()) {
+             for (const auto &message : rover_validation->drain()) imu_cbk(message);
+             rover_validation->buffer_size(imu_deque.size());
++            for (const auto &message : rover_validation->drain_scans()) standard_pcl_cbk(message);
+         }
+ 
+         if (sync_packages(Measures)) {

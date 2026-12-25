@@ -17,6 +17,11 @@ patches=(
     "$rover_root/patches/point_lio/0001-fix-rover-sensor-ingestion.patch"
     "$rover_root/patches/point_lio/0002-reject-regressing-lidar-timestamps.patch"
     "$rover_root/patches/point_lio/0003-export-rover-imu-odometry.patch"
+    "$rover_root/patches/point_lio/0004-add-opt-in-wheel-velocity-measurement.patch"
+    "$rover_root/patches/point_lio/0005-bound-validation-lidar-failure-buffer.patch"
+    "$rover_root/patches/point_lio/0006-qualify-startup-and-sparse-scan-support.patch"
+    "$rover_root/patches/point_lio/0007-record-validation-processing-phases.patch"
+    "$rover_root/patches/point_lio/0008-keep-validation-executor-association-stable.patch"
 )
 # Upstream writes these tracked diagnostic files during normal execution.
 # Preserve them and exclude only these outputs from source comparisons.
@@ -27,8 +32,10 @@ patch_index=$(mktemp)
 rm -- "$patch_index"
 trap 'rm -f -- "$patch_index"' EXIT
 GIT_INDEX_FILE="$patch_index" git -C "$checkout" read-tree HEAD
-GIT_INDEX_FILE="$patch_index" git -C "$checkout" apply --cached --check --whitespace=error "${patches[@]}"
-GIT_INDEX_FILE="$patch_index" git -C "$checkout" apply --cached --whitespace=error "${patches[@]}"
+for patch in "${patches[@]}"; do
+    GIT_INDEX_FILE="$patch_index" git -C "$checkout" apply --cached --check --whitespace=error "$patch"
+    GIT_INDEX_FILE="$patch_index" git -C "$checkout" apply --cached --whitespace=error "$patch"
+done
 git -C "$checkout" diff --cached --quiet || {
     echo 'Refusing staged vendor changes.' >&2
     exit 1
@@ -39,7 +46,9 @@ matched=-1
 for ((count=0; count<=${#patches[@]}; count++)); do
     GIT_INDEX_FILE="$patch_index" git -C "$checkout" read-tree HEAD
     if (( count > 0 )); then
-        GIT_INDEX_FILE="$patch_index" git -C "$checkout" apply --cached "${patches[@]:0:count}"
+        for patch in "${patches[@]:0:count}"; do
+            GIT_INDEX_FILE="$patch_index" git -C "$checkout" apply --cached "$patch"
+        done
     fi
     if GIT_INDEX_FILE="$patch_index" git -C "$checkout" diff --quiet -- "${source_paths[@]}"; then
         matched=$count
@@ -54,10 +63,14 @@ if (( matched == ${#patches[@]} )); then
     echo "Point-LIO $expected: all ${#patches[@]} reviewed patches already applied."
     exit 0
 fi
-git -C "$checkout" apply --check --whitespace=error "${patches[@]:matched}"
-git -C "$checkout" apply --whitespace=error "${patches[@]:matched}"
+for patch in "${patches[@]:matched}"; do
+    git -C "$checkout" apply --check --whitespace=error "$patch"
+    git -C "$checkout" apply --whitespace=error "$patch"
+done
 GIT_INDEX_FILE="$patch_index" git -C "$checkout" read-tree HEAD
-GIT_INDEX_FILE="$patch_index" git -C "$checkout" apply --cached "${patches[@]}"
+for patch in "${patches[@]}"; do
+    GIT_INDEX_FILE="$patch_index" git -C "$checkout" apply --cached "$patch"
+done
 GIT_INDEX_FILE="$patch_index" git -C "$checkout" diff --exit-code -- "${source_paths[@]}"
 git -C "$checkout" diff --check -- "${source_paths[@]}"
 echo "Point-LIO $expected: applied and verified ${#patches[@]} reviewed patches."

@@ -28,15 +28,19 @@ def checkout(disposable_clone):
     assert disposable_clone.resolve() != SOURCE.resolve()
     command("git", "-C", str(disposable_clone), "reset", "--hard",
             "a8e2d0d5090af97ead8dd4fac3d37cf3dbb33ff7")
-    (disposable_clone/"include/rover_odometry_output.hpp").unlink(missing_ok=True)
+    for relative in ("include/rover_odometry_output.hpp", "include/rover_wheel_measurement.hpp",
+                     "include/rover_wheel_runtime.hpp", "include/rover_scan_motion.hpp",
+                     "include/rover_input_admission.hpp",
+                     "src/rover_wheel_runtime.cpp"):
+        (disposable_clone/relative).unlink(missing_ok=True)
     return disposable_clone
 
 
-@pytest.mark.parametrize("prefix", [0, 1, 2, 3])
+@pytest.mark.parametrize("prefix", range(len(PATCHES)+1))
 def test_clean_and_exact_reviewed_prefix_upgrade_and_repeat(checkout, prefix):
     for patch in PATCHES[:prefix]: command("git", "-C", str(checkout), "apply", str(patch))
     first = command("bash", str(HELPER), str(checkout))
-    assert "3 reviewed patches" in first.stdout
+    assert f"{len(PATCHES)} reviewed patches" in first.stdout
     header = checkout/"include/rover_odometry_output.hpp"
     assert header.is_file()
     digest = hashlib.sha256(header.read_bytes()).hexdigest()
@@ -46,10 +50,12 @@ def test_clean_and_exact_reviewed_prefix_upgrade_and_repeat(checkout, prefix):
     assert hashlib.sha256(header.read_bytes()).hexdigest() == digest
 
 
-@pytest.mark.parametrize("case", ["source", "staged", "output_header", "partial_hunk", "wrong_revision"])
+@pytest.mark.parametrize("case", ["source", "staged", "output_header", "wheel_header", "admission_header", "partial_hunk", "wrong_revision"])
 def test_refuses_unreviewed_changes_and_preserves_them(checkout, case):
     if case != "partial_hunk": command("bash", str(HELPER), str(checkout))
-    target = checkout/("include/rover_odometry_output.hpp" if case == "output_header" else "src/preprocess.cpp")
+    relative = {"output_header": "include/rover_odometry_output.hpp", "wheel_header": "include/rover_wheel_measurement.hpp",
+                "admission_header": "include/rover_input_admission.hpp"}
+    target = checkout/relative.get(case, "src/preprocess.cpp")
     if case == "wrong_revision":
         # Disposable clone only; the user's imported vendor checkout is never reset.
         command("git", "-C", str(checkout), "checkout", "--detach", "HEAD^", "--force")
