@@ -279,3 +279,23 @@ def test_stationary_estimator_profile_identity(tmp_path):
     with pytest.raises(AssertionError, match='requalify'):
         require_qualified_configuration(dict(recorded, estimator_participant_profile_sha256=None),
                                        prefix, clock, *profiles)
+
+
+def test_selector_setting_code_and_procedure_invalidate_reports(tmp_path):
+    prefix, clock = fixture(tmp_path)
+    files = Path(__file__).parent/'fixtures'
+    args = (prefix, clock, *(files/f'{sensor}_loopback_udp.xml' for sensor in ('imu','lidar','estimator')))
+    setup = dict(enabled=True, files={'selector':'executable','authority':'core'},
+                 launch_sha256='launch', argument='experimental_track_clock_wait:=true')
+    with patch('clock_bridge_trial.selector_identity', return_value=setup):
+        current = requested_configuration(*args, track_clock_wait=True)
+        require_qualified_configuration(current, *args, track_clock_wait=True)
+        for stale in (requested_configuration(*args), dict(current, setup_source_sha256='old'),
+                      dict(current, selector=dict(setup, enabled=False)),
+                      dict(current, selector=dict(setup, launch_sha256='old')),
+                      dict(current, selector=dict(setup, files=dict(setup['files'], selector='old'))),
+                      dict(current, selector=dict(setup, files=dict(setup['files'], authority='old')))):
+            with pytest.raises(AssertionError, match='requalify'):
+                require_qualified_configuration(stale, *args, track_clock_wait=True)
+        with pytest.raises(AssertionError, match='requalify'):
+            require_qualified_configuration(current, *args)

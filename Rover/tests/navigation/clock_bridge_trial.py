@@ -115,7 +115,8 @@ def configure_clock_bridge(rig, *, clock_participant_profile=None,
         rig.env['ROVER_CLOCK_THREAD'] = str(rig.folder/'clock-thread.txt')
         shutil.copy2(Path(__file__).with_name('sample_clock_thread.py'),rig.folder/'clock-thread-sampler.py')
     from rclpy.utilities import get_rmw_implementation_identifier
-    manifest = dict(sensor_setup=sensor_setup() if imu_participant_profile or lidar_participant_profile else None,
+    manifest = dict(selector=selector_identity() if getattr(rig, 'track_clock_wait', False) else None,
+        sensor_setup=sensor_setup() if imu_participant_profile or lidar_participant_profile else None,
         binary=str(binary), binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
         library=str(library), library_sha256=hashlib.sha256(library.read_bytes()).hexdigest(),
         setup_source_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
@@ -148,7 +149,7 @@ def configuration_identity(manifest):
         "binary_sha256", "library_sha256", "participant_profile_sha256",
         "reliability_override", "publication_mode_override", "builtin_transports_override", "rmw",
         "setup_source_sha256", "imu_probe_sha256", "imu_participant_profile_sha256", "lidar_probe_sha256",
-        "intake_probe_sha256", "estimator_participant_profile_sha256", "lidar_participant_profile_sha256", "sensor_setup")}
+        "intake_probe_sha256", "estimator_participant_profile_sha256", "lidar_participant_profile_sha256", "sensor_setup", "selector")}
 
 
 def digest(path):
@@ -168,12 +169,39 @@ def sensor_setup():
                 procedure={name:digest(root/name) for name in files})
 
 
-def requested_configuration(prefix, profile, imu=None, lidar=None, estimator=None):
+def selector_identity():
+    """Bind the installed node, module, launch file and opt-in to this checkout."""
+    from ament_index_python.packages import get_package_prefix
+    from rover_navigation import authority
+    root = Path(__file__).resolve().parents[2]
+    prefix = Path(get_package_prefix('rover_navigation'))
+    executable = (prefix/'lib/rover_navigation/command_selector').resolve()
+    module = Path(authority.__file__).resolve()
+    launch = prefix/'share/rover_navigation/launch/authority.launch.py'
+    assert module.is_relative_to(prefix), 'mixed selector overlays'
+    for path, original in ((executable,'src/rover_navigation/python/authority_ros.py'),
+                           (module,'src/rover_navigation/python/authority.py'),
+                           (launch,'launch/navigation/authority.launch.py')):
+        assert digest(path) == digest(root/original), 'selector overlay differs from source'
+    return dict(enabled=True, files={str(p):digest(p) for p in (executable,module)},
+                launch_sha256=digest(launch), argument='experimental_track_clock_wait:=true')
+
+
+def verify_selector(folder, expected):
+    assert expected == selector_identity(), 'selector identity drift'
+    live = json.loads((folder/'selector-identity.json').read_text())
+    assert live['enabled'] is True and live['files'] == expected['files']
+    command = json.loads((folder/'simulation-command.json').read_text())
+    assert [v for v in command if v.startswith('experimental_track_clock_wait:=')] == [expected['argument']]
+
+
+def requested_configuration(prefix, profile, imu=None, lidar=None, estimator=None, *, track_clock_wait=False):
     if prefix is None:
-        assert profile is None and imu is None and lidar is None and estimator is None
+        assert profile is None and imu is None and lidar is None and estimator is None and not track_clock_wait
         return None
     from rclpy.utilities import get_rmw_implementation_identifier
     return configuration_identity(dict(
+        selector=selector_identity() if track_clock_wait else None,
         sensor_setup=sensor_setup() if imu or lidar else None,
         imu_participant_profile_sha256=digest(imu) if imu else None,
         estimator_participant_profile_sha256=digest(estimator) if estimator else None,
@@ -185,8 +213,9 @@ def requested_configuration(prefix, profile, imu=None, lidar=None, estimator=Non
         publication_mode_override='SYNCHRONOUS',rmw=get_rmw_implementation_identifier()))
 
 
-def require_qualified_configuration(recorded, prefix, profile, imu=None, lidar=None, estimator=None):
-    assert recorded == requested_configuration(prefix,profile,imu,lidar,estimator), (
+def require_qualified_configuration(recorded, prefix, profile, imu=None, lidar=None, estimator=None, *, track_clock_wait=False):
+    assert recorded == requested_configuration(prefix,profile,imu,lidar,estimator,
+                                                 track_clock_wait=track_clock_wait), (
         'requalify the exact bridge executable/library/profile/procedure before motion')
 
 
@@ -214,6 +243,9 @@ def verify_stationary_processes(folder, config, gate):
         assert 'FASTDDS_BUILTIN_TRANSPORTS' not in env
         assert proc['libraries']['/opt/ros/jazzy/lib/librmw_fastrtps_cpp.so'] == setup['rmw_sha256']
         return proc, env
+    if config.get('selector'):
+        verify_selector(folder, config['selector'])
+        assert not (folder/'traced-authority.launch.py').exists(), 'disarmed diagnostic only'
     setup = config['sensor_setup']
     runner = 'tests/navigation/run_wheel_aid_gate.py'
     assert setup['procedure'][runner] == gate[runner] == digest(folder/'gate-sources'/runner)

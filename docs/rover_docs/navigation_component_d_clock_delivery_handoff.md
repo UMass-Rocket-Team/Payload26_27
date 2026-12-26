@@ -1,6 +1,99 @@
 # Navigation D: fresh-agent handoff for clock delivery remediation
 
-## Latest checkpoint — Phase 3 first lane failed on command authority
+## Latest checkpoint — isolated lateral scan velocity candidate
+
+December 26, 2026, Eastern time. **In progress. Goal incomplete.** Follow
+the [lane repair brief](navigation_component_d_lane_repair_handoff.md).
+The user authorized continuous repair through the original first lane
+only, with fresh qualification before motion and no unchanged retries.
+
+**R** is `Rover/artifacts/navigation/d-lane-repair-20261226T174457871537613Z/`.
+The installed goal checker rejected all 347 reconstructed L tracking
+samples. Independent raw scan replay measured less than 0.000001 m/s
+absolute lateral motion at the five qualified forward updates. R/v2
+adds signed scan velocity only during qualified straight travel and
+confirms executor exit during teardown. See R/`baseline/`,
+`changes.json`, `pinned.json` and `stationary-protocol.json`.
+No turn, full route, default adoption or Components E/F/G.
+
+## Earlier checkpoint — S/v2 released one early command, first lane failed
+
+December 26, 2026, Eastern time. **Paused for review. The single new attempt
+is exhausted. No retry or further driving.** Component D remains PARTIAL.
+The overall goal is incomplete. Read the
+[S/v2 first-lane report](navigation_component_d_selector_lane_report.md)
+and [goal brief](navigation_component_d_delivery_goal.md).
+
+**L** is `Rover/artifacts/navigation/d-selector-first-lane-20261226T165144049214056Z/`.
+**S** is `Rover/artifacts/navigation/d-selector-timing-20261226T014441699576759Z/`.
+
+- All 63 S identities and three saved estimator copies matched. All
+  three stationary reports reproduced. All four live transport checks
+  passed before motion on the exact S/v2 overlay with the selector opt-in.
+- The selector held **one** track command stamped 11.494 s at 11.493 s.
+  Local clock confirmation took 216,250 ns from receipt. Release was
+  decided at 683,998 ns and observed after publish at 730,248 ns. The
+  selected stamp and payload matched once. No early command was rejected.
+- The only FollowPath passed near the goal and then curved away. All 41
+  recorded pose samples within tolerance had estimated planar speed above
+  0.01 m/s. The lateral estimate disagreed with offline simulator motion.
+  The goal-checker inputs and filter cause remain unresolved.
+- **Both full-window scores FAIL.** The unchanged 37 s deadline expired.
+  Cancellation was acknowledged and the tracker verified stopped in FAULT.
+  Endpoint error was 1.488048 m. All 36,930 IMUs matched and both late-stop
+  checks passed. No Spin, additional segment, re-arm or retry occurred.
+- Preserve L/`first-lane/`, `authority-review.json`, `preflight.json`,
+  `first-lane-transport-validation.json`, `original-score.json`,
+  `qualified-score.json`, `closeout.json` and `final-changes.json`.
+  Candidate logs restored and container stopped.
+
+### Next decision
+
+Review the proposed offline lateral-velocity investigation in the report.
+No implementation or numerical changes, further driving, turns, full route,
+defaults or Components E/F/G. Relevant changes require fresh stationary
+qualification and driving requires separate approval.
+
+## Earlier checkpoint — selector experiment passed stationary qualification
+
+December 26, 2026, Eastern time. **Paused before driving. Goal incomplete.
+Component D remains PARTIAL.** Read the
+[selector timing report](navigation_component_d_selector_timing_report.md)
+and [goal brief](navigation_component_d_delivery_goal.md). The prior first
+lane failed and its approval is spent. No new lane attempt ran.
+
+**S** is `Rover/artifacts/navigation/d-selector-timing-20261226T014441699576759Z/`.
+
+- Immediate rejection remains the default. The opt-in allows one eligible
+  armed track command exactly 1 ms ahead to wait for local clock confirmation
+  for strictly less than 2 ms. A synthetic ROS sink saw one unchanged release
+  at a decision age of 718,817 ns. When no update arrived, zero publication
+  returned after 2,323,781 ns. A deadline cannot guarantee physical stop time.
+- The 98 authority and 20 qualification tests and synthetic command checks
+  passed. All three disarmed controller observations completed. None of
+  93 moving commands arrived early or had a zero stamp. Real armed release,
+  the original lane catch-up delay, the prior startup abort, lifecycle risk
+  and disarmed gateway timestamp rejections remain open.
+- Fresh control and both aided runs passed both scorers. All 26,366 native
+  IMUs matched. Both aided geometry windows and all six transport audits
+  passed. Use S/`independent-check.json`, `expected-selector.json`,
+  `pinned.json`, `review.json`, `closeout.json` and `final-changes.json`.
+  Original logs restored and container stopped. Preserve all earlier evidence.
+
+### Decision before any motion
+
+Review whether to authorize **one new original first-lane attempt only**.
+Use the exact S/v2 overlay and S/`stationary-aided-2-command.json` settings,
+including `--experimental-track-clock-wait`, the same estimator and four
+profiles. Use S/`stationary-aided-2-score.json` with the companions
+S/`stationary-control-score.json` and S/`stationary-aided-1-score.json`.
+Revalidate all identities and actual transports before motion. Preserve the
+original route, geometry, limits and guards. Stop on readiness, freshness
+or authority failure and preserve the entire attempt. No automatic retry.
+Any relevant implementation change requires fresh stationary qualification.
+No turns, full route, default adoption or Components E/F/G.
+
+## Earlier checkpoint — Phase 3 first lane failed on command authority
 
 December 25, 2026, Eastern time. **Stopped for review. The one approved
 attempt has been used. No retry.** The goal remains incomplete and Component D

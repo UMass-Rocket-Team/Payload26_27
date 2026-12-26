@@ -1,0 +1,52 @@
+--- a/src/rover_wheel_runtime.cpp
++++ b/src/rover_wheel_runtime.cpp
+@@ -10,6 +10,7 @@
+ #include <iomanip>
+ #include <mutex>
+ #include <thread>
++#include <future>
+ #include <ctime>
+ 
+ namespace rover_wheel {
+@@ -30,6 +31,10 @@
+   rclcpp::CallbackGroup::SharedPtr group;
+   std::unique_ptr<rclcpp::executors::SingleThreadedExecutor> executor;
+   std::thread thread;
++  std::promise<void> exited;
++  void start_executor() {
++    thread=std::thread([this](){executor->spin();exited.set_value();});
++  }
+   rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr wheels;
+   struct Receipt {sensor_msgs::msg::Imu::SharedPtr msg;int64_t receipt;};
+   std::mutex mutex;std::deque<Receipt> queue;
+@@ -87,7 +92,7 @@
+   p.group=node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive,false);
+   p.executor.reset(new rclcpp::executors::SingleThreadedExecutor);
+   p.executor->add_callback_group(p.group,node->get_node_base_interface());
+-  if(!p.enabled) {p.thread=std::thread([&p](){p.executor->spin();});return;}
++  if(!p.enabled) {p.start_executor();return;}
+ #ifdef ROVER_SCAN_LATERAL
+   p.c.scan_lateral=true;
+ #endif
+@@ -120,9 +125,18 @@
+       }
+       p.pending_wheels.push_back({m,receipt});
+     });
+-  p.thread=std::thread([&p](){p.executor->spin();});
+-}
+-Runtime::~Runtime() {if(impl_->executor)impl_->executor->cancel();if(impl_->thread.joinable())impl_->thread.join();}
++  p.start_executor();
++}
++Runtime::~Runtime() {
++  if(!impl_->thread.joinable()) return;
++  // A very short session can cancel before spin() starts. Wait for the
++  // actual executor exit, renewing cancellation if startup raced teardown.
++  auto exited=impl_->exited.get_future();
++  do {
++    impl_->executor->cancel();
++  } while(exited.wait_for(std::chrono::milliseconds(1))!=std::future_status::ready);
++  impl_->thread.join();
++}
+ bool Runtime::enabled() const{return impl_->enabled;}
+ bool Runtime::profile() const{return impl_->profile;}
+ bool Runtime::healthy() const{return impl_->healthy.load()&&(!impl_->profile||impl_->admitted.load());}

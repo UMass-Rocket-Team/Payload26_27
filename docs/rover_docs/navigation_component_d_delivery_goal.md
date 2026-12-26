@@ -1,6 +1,24 @@
 # Navigation D: goal brief for a fresh Codex session
 
-**Current checkpoint, December 25, 2026, Eastern time.** The single approved
+**Current checkpoint, December 26, 2026, Eastern time.** The
+[S/v2 first-lane attempt](navigation_component_d_selector_lane_report.md)
+failed on the original tracking deadline after passing near the target
+and curving away. The selector successfully held and released one early
+command. Input fidelity and late-stop checks passed. Both complete lane
+scores failed. The single attempt is exhausted. Component D remains PARTIAL
+and the goal is incomplete and paused before any further driving. See
+the [handoff](navigation_component_d_clock_delivery_handoff.md).
+
+**Earlier checkpoint, December 26, 2026, Eastern time.** The default-off
+[selector experiment](navigation_component_d_selector_timing_report.md)
+passed isolated tests, three disarmed timing observations and fresh
+stationary qualification on all four profiles. The only armed wait and
+release evidence comes from a synthetic fixture. The original lane remains
+failed. The goal is incomplete and paused for review. No new driving is
+authorized. See the [handoff](navigation_component_d_clock_delivery_handoff.md)
+for the exact three reports and next decision.
+
+**Earlier checkpoint, December 25, 2026, Eastern time.** The single approved
 Phase 3 first-lane attempt failed. See the
 [first-lane report](navigation_component_d_phase3_first_lane_report.md)
 and [handoff](navigation_component_d_clock_delivery_handoff.md). All three

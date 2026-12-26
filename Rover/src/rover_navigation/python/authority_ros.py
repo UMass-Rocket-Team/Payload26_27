@@ -102,11 +102,12 @@ class SelectorNode(Node):
         self.wait_timer.reset()
 
     def expire(self):
+        dispatched = time.monotonic_ns()
         self.wait_timer.cancel()
         pending = self.core.pending_track
         if pending is None:
             return
-        self.record('timer_dispatch', deadline=pending.deadline)
+        self.record('timer_dispatch', dispatch_ns=dispatched, deadline=pending.deadline)
         ros, mono = self.clocks()
         self.core.tick(ros, mono)
         if self.core.pending_track is pending:
@@ -139,13 +140,15 @@ class SelectorNode(Node):
 
     def zero(self):
         if self.wait_timer is not None:
+            self.record('stop_decision', reason=self.core.reason)
             self.wait_timer.cancel()
             self.notified = self.invalidated = None
         msg = TwistStamped()
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.header.frame_id = self.core.config.body_frame
+        start = time.monotonic_ns()
         self.output.publish(msg)
-        self.record('zero', reason=self.core.reason)
+        self.record('zero', reason=self.core.reason, publish_ns=start)
 
     def publish_status(self):
         value = json.dumps(self.core.status(), sort_keys=True)

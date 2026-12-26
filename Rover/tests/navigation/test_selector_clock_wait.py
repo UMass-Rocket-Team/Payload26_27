@@ -128,6 +128,18 @@ def test_old_event_cannot_release_new_slot(track):
     assert c.confirm(new,f.ros+TICK,f.mono+300)
 
 
+def test_watchdog_not_restarted_at_release(track):
+    c = track.core
+    p = defer(track)
+    ros = p.command.stamp_ns
+    assert c.confirm(p, ros, p.receipt+581250)
+    # Independently refresh the heartbeat and feedback, but no new command.
+    track.step(.10, heartbeat=True)
+    track.step(.10, heartbeat=True)
+    c.tick(track.ros, p.receipt+c.budget)
+    assert not c.armed and c.reason == 'selected source expired'
+
+
 def test_no_action_or_default(track):
     f = Fixture(CommandAuthority(track.core.config,.25))
     f.arm()
@@ -152,6 +164,7 @@ def isolated(request):
     sink=[]
     observer.create_subscription(TwistStamped,'/test/selector_sink',sink.append,100)
     clock=observer.create_publisher(Clock,'/clock',10)
+    commands=observer.create_publisher(TwistStamped,'/navigation/input/track',1)
     def until(predicate):
         deadline=time.monotonic()+2
         while not predicate() and time.monotonic()<deadline:
@@ -162,7 +175,8 @@ def isolated(request):
         msg.clock.sec,msg.clock.nanosec=divmod(stamp,10**9)
         clock.publish(msg)
     try:
-        until(lambda: clock.get_subscription_count()>0 and node.output.get_subscription_count()>0)
+        until(lambda: clock.get_subscription_count()>0 and node.output.get_subscription_count()>0
+              and commands.get_subscription_count()>0)
         update(10_350_000_000)
         until(lambda: node.get_clock().now().nanoseconds==10_350_000_000)
         # Synthetic matched evidence and a bound action, never a gateway.
@@ -176,7 +190,7 @@ def isolated(request):
         msg.header.frame_id='base_link'
         msg.header.stamp.sec,msg.header.stamp.nanosec=divmod(f.ros+TICK,10**9)
         msg.twist.linear.x=.15
-        yield node,update,until,msg,sink
+        yield node,update,until,msg,sink,commands
     finally:
         executor.shutdown()
         if node.core.pending_track is not None:
@@ -191,13 +205,18 @@ def isolated(request):
 
 @pytest.mark.parametrize('order',['command_first','clock_first','timeout','late','conflict','rewind'])
 def test_ros_clock_and_sink(isolated,order):
-    node,update,until,msg,sink=isolated
+    node,update,until,msg,sink,commands=isolated
     stamp=10_351_000_000
     if order=='clock_first':
         update(stamp)
         until(lambda: node.get_clock().now().nanoseconds==stamp)
-    node.receive('track',msg)
-    if order!='clock_first':
+    if order=='command_first':
+        commands.publish(msg)
+        until(lambda: node.core.pending_track is not None or not node.core.armed)
+        assert node.core.pending_track.message == msg
+    else:
+        node.receive('track',msg)
+    if order not in ('clock_first','command_first'):
         assert node.core.pending_track.message is msg
     if order=='command_first': update(stamp)
     if order=='rewind': update(stamp-2*TICK)
@@ -212,6 +231,7 @@ def test_ros_clock_and_sink(isolated,order):
         assert len([r for r in node.trace if r['event'] in ('release','forward')])==1
     else:
         until(lambda: not node.core.armed and any(r['event']=='zero' for r in node.trace))
+        until(lambda: bool(sink))
         assert not any(m.twist.linear.x for m in sink)
         assert node.core.pending_track is None
         if order=='timeout':

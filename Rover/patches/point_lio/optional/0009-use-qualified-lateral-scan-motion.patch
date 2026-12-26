@@ -1,0 +1,101 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -84,6 +84,11 @@
+ target_link_libraries(pointlio_mapping ${PYTHON_LIBRARIES})
+ target_include_directories(pointlio_mapping PRIVATE ${PYTHON_INCLUDE_DIRS})
+ 
++option(ROVER_SCAN_LATERAL "Use qualified lateral scan velocity during slow wheel aid" OFF)
++if(ROVER_SCAN_LATERAL)
++  target_compile_definitions(pointlio_mapping PRIVATE ROVER_SCAN_LATERAL=1)
++endif()
++
+ # Install the executable
+ install(TARGETS
+         pointlio_mapping
+--- a/include/rover_scan_motion.hpp
++++ b/include/rover_scan_motion.hpp
+@@ -1,5 +1,5 @@
+ #pragma once
+-// Independent raw-scan point-to-plane registration used only as a wheel-aid veto.
++// Independent raw-scan point-to-plane registration for wheel gating and optional lateral aid.
+ // No filter pose, commanded motion, simulator pose or wheel prior initializes it.
+ #include "rover_wheel_measurement.hpp"
+ #include <pcl/kdtree/kdtree_flann.h>
+--- a/include/rover_wheel_measurement.hpp
++++ b/include/rover_wheel_measurement.hpp
+@@ -23,6 +23,7 @@
+   return M3::Identity()-(1-std::cos(a))/(a*a)*s+(a-std::sin(a))/(a*a*a)*s*s;
+ }
+ struct Config {
++  bool scan_lateral=false;
+   std::vector<std::string> left, right;
+   double radius=0, separation=0;
+   M3 body_from_imu=M3::Identity(); V3 imu_to_body=V3::Zero();
+@@ -64,6 +65,9 @@
+   enum Kind {Unavailable, Forward, Rest} kind=Unavailable;
+   int64_t stamp=0,epoch=0;
+   double speed=0,variance=0;
++  // Only a separately qualified, signed scan measurement can supply this axis.
++  bool has_lateral=false;
++  double lateral=0;
+   std::string reason="unavailable";
+ };
+ class Evidence {
+@@ -140,6 +144,12 @@
+                     m.velocity.norm()+3*m.sigma<c_.rest_lidar_upper;
+     o.kind=rest?Observation::Rest:Observation::Forward;
+     o.variance=std::pow(rest?c_.rest_sigma:c_.sigma,2)+m.sigma*m.sigma;
++    // The scan spans an interval. Limit its use as an end velocity to
++    // straight, gyro-quiet travel under the existing consistency gates.
++    if(c_.scan_lateral && !rest && m.max_gyro<=c_.rest_gyro && max_yaw<=c_.rest_gyro) {
++      o.has_lateral=true;
++      o.lateral=m.velocity.y();
++    }
+     o.reason=rest?"qualified rest":"qualified forward";
+     return o;
+   }
+@@ -165,10 +175,13 @@
+      !gyro.allFinite()||!p.allFinite()||!p.isApprox(p.transpose(),1e-8)) return false;
+   Eigen::SelfAdjointEigenSolver<P24> pe(p);
+   if(pe.info()!=Eigen::Success||pe.eigenvalues().minCoeff()<-1e-10) return false;
+-  const int n=o.kind==Observation::Rest?3:1;
++  if(o.has_lateral && (!c.scan_lateral || o.kind!=Observation::Forward ||
++     !std::isfinite(o.lateral) || std::abs(o.lateral)>c.disagreement)) return false;
++  const int n=o.kind==Observation::Rest?3:(o.has_lateral?2:1);
+   Eigen::MatrixXd h=jacobian(state,c).topRows(n);
+   Eigen::VectorXd residual=-predicted(state,gyro,c).head(n);
+-  if(n==1) residual[0]+=o.speed;
++  if(o.kind==Observation::Forward) residual[0]+=o.speed;
++  if(o.has_lateral) residual[1]+=o.lateral;
+   if(!residual.allFinite()||residual.norm()>.25) return false;
+   P24 prior=p/c.prior_weight;
+   Eigen::MatrixXd noise=Eigen::MatrixXd::Identity(n,n)*o.variance/(1-c.prior_weight);
+--- a/src/rover_wheel_runtime.cpp
++++ b/src/rover_wheel_runtime.cpp
+@@ -80,7 +80,7 @@
+   p.scheduling<<"event,phase,start_ns,end_ns,cpu_ns,ros_ns\n";
+   if(!p.imu_log||!p.events||!p.geometry) throw std::invalid_argument("cannot open validation logs");
+   p.imu_log<<"event,stamp_ns,receipt_ns,processing_ns,ros_ns,queue,state_time,dt\n";
+-  p.events<<"event,stamp_ns,reason,kind,speed,variance,before_x,before_y,before_z,after_x,after_y,after_z\n";
++  p.events<<"event,stamp_ns,reason,kind,speed,variance,before_x,before_y,before_z,after_x,after_y,after_z,has_lateral,lateral_mps\n";
+   p.geometry<<"begin_ns,end_ns,receipt_begin_ns,receipt_end_ns,points,normals,expanded_normals,matches,condition,rms,sigma_m,valid\n";
+   p.imu_log<<std::setprecision(17);p.events<<std::setprecision(17);p.geometry<<std::setprecision(17);
+   p.lidar_frame=p.param<std::string>("lidar_frame","lidar_link");
+@@ -88,6 +88,9 @@
+   p.executor.reset(new rclcpp::executors::SingleThreadedExecutor);
+   p.executor->add_callback_group(p.group,node->get_node_base_interface());
+   if(!p.enabled) {p.thread=std::thread([&p](){p.executor->spin();});return;}
++#ifdef ROVER_SCAN_LATERAL
++  p.c.scan_lateral=true;
++#endif
+   p.c.left=p.param<std::vector<std::string>>("left_joints",{});
+   p.c.right=p.param<std::vector<std::string>>("right_joints",{});
+   p.c.radius=p.param<double>("wheel_radius",0.);p.c.separation=p.param<double>("wheel_separation",0.);
+@@ -325,6 +328,6 @@
+ }
+ void Runtime::result(const Observation &o,bool applied,const V3 &before,const V3 &after) {
+   auto &p=*impl_;p.events<<"update,"<<o.stamp<<','<<(applied?o.reason:"filter correction rejected")<<','<<o.kind<<','
+-    <<o.speed<<','<<o.variance<<','<<before.x()<<','<<before.y()<<','<<before.z()<<','<<after.x()<<','<<after.y()<<','<<after.z()<<'\n';
++    <<o.speed<<','<<o.variance<<','<<before.x()<<','<<before.y()<<','<<before.z()<<','<<after.x()<<','<<after.y()<<','<<after.z()<<','<<o.has_lateral<<','<<o.lateral<<'\n';
+ }
+ } // namespace rover_wheel

@@ -38,7 +38,12 @@ def module(name, path):
 class WheelRig(PivotRig):
     def __init__(self, folder, prefix, candidate, observer, estimator_source, *,
                  clock_bridge_prefix=None, clock_participant_profile=None,
-                 imu_participant_profile=None, lidar_participant_profile=None, estimator_participant_profile=None):
+                 imu_participant_profile=None, lidar_participant_profile=None, estimator_participant_profile=None,
+                 track_clock_wait=False):
+        self.track_clock_wait = track_clock_wait
+        if track_clock_wait:
+            assert all((clock_bridge_prefix, clock_participant_profile, imu_participant_profile,
+                        lidar_participant_profile, estimator_participant_profile))
         self._wheel_clock_trial = False
         assert clock_participant_profile is None or clock_bridge_prefix
         self.full_odometry, self.canonical_odometry, self.native_imu, self.cloud_manifest = [], [], [], []
@@ -126,6 +131,9 @@ class WheelRig(PivotRig):
 
     def spawn(self, command, name):
         if name == 'simulation':
+            if self.track_clock_wait:
+                self.env['D_SELECTOR_TIMING_ROOT'] = str(self.folder)
+                command = [*command, 'experimental_track_clock_wait:=true']
             if self._wheel_clock_trial:
                 command = [*command[:2], str(self.clock_authority), *command[3:]]
             command = [*command, 'imu_config:='+str(self.imu_config), 'sim_params_file:='+str(self.sim_config)]
@@ -168,6 +176,10 @@ class WheelRig(PivotRig):
         self.cloud_manifest.append(dict(file=name, stamp_ns=stamp, sha256=hashlib.sha256(data).hexdigest()))
 
     def inspect(self):
+        if self.track_clock_wait:
+            from clock_bridge_trial import verify_selector
+            manifest = json.loads((self.folder/'clock-bridge-manifest.json').read_text())
+            verify_selector(self.folder, manifest['selector'])
         # Reuse this participant for the same live ROS service checks. Starting
         # CLI participants during acquisition perturbs middleware discovery.
         def call(kind, name, request):
@@ -284,9 +296,12 @@ def main():
     parser.add_argument('--lidar-participant-profile', type=Path)
     parser.add_argument('--estimator-participant-profile', type=Path,
                         help='opt-in tested Point-LIO participant profile, requires all bridge profiles')
+    parser.add_argument('--experimental-track-clock-wait', action='store_true')
     parser.add_argument('--companion-fidelity-reports', type=Path, nargs=2)
     args = parser.parse_args()
     sensors = (args.imu_participant_profile, args.lidar_participant_profile)
+    if args.experimental_track_clock_wait:
+        assert args.estimator_participant_profile, 'selector experiment requires all four profiles'
     if args.estimator_participant_profile:
         assert all(sensors), 'estimator comparison requires both sensor profiles'
         fixture = Path(__file__).parent/'fixtures/estimator_loopback_udp.xml'
@@ -309,7 +324,8 @@ def main():
         assert fidelity['estimator_sha256'] == hashlib.sha256(binary.read_bytes()).hexdigest()
         from clock_bridge_trial import require_qualified_configuration
         require_qualified_configuration(fidelity.get('clock_bridge'),args.clock_bridge_prefix,
-                                        args.clock_participant_profile,*sensors,args.estimator_participant_profile)
+                                        args.clock_participant_profile,*sensors,args.estimator_participant_profile,
+                                        track_clock_wait=args.experimental_track_clock_wait)
         if any(sensors):
             from clock_bridge_trial import require_stationary_set
             assert args.companion_fidelity_reports, 'require one control and two aided reports'
@@ -324,7 +340,8 @@ def main():
     rig = WheelRig(args.output, args.estimator_prefix, args.candidate, args.observer, args.estimator_source,
                    clock_bridge_prefix=args.clock_bridge_prefix,clock_participant_profile=args.clock_participant_profile,
                    imu_participant_profile=sensors[0], lidar_participant_profile=sensors[1],
-                   estimator_participant_profile=args.estimator_participant_profile)
+                   estimator_participant_profile=args.estimator_participant_profile,
+                   track_clock_wait=args.experimental_track_clock_wait)
     report = dict(status='INCOMPLETE', stage=args.stage, candidate=args.candidate, phases=[])
     def mark(name):
         report['phases'].append(dict(name=name, ros_ns=rig.now_ns, monotonic_ns=time.monotonic_ns()))

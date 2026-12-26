@@ -125,6 +125,68 @@ TEST(WheelFilter, ForwardDoesNotInventLateralOrVerticalMeasurements) {
   EXPECT_DOUBLE_EQ(s.vel.y(),.02);EXPECT_DOUBLE_EQ(s.vel.z(),-.03);
   EXPECT_TRUE(p.isApprox(p.transpose(),1e-12));EXPECT_GE(Eigen::SelfAdjointEigenSolver<P24>(p).eigenvalues().minCoeff(),0);
 }
+#ifdef ROVER_TEST_SCAN_LATERAL
+TEST(ScanLateral, RecordedApproachAndSignedMotion) {
+  for (double lateral : {1.6292364187286354e-7, -.003, .003}) {
+    auto c=config(); c.scan_lateral=true;
+    Evidence e(c); e.reset(epoch); fill(e,.005);
+    auto m=motion(); m.velocity=V3(.00605067934,lateral,-.000006994);
+    m.sigma=.0003663003663;
+    auto o=e.qualify(m,now,base+now);
+    ASSERT_EQ(o.kind,Observation::Forward);
+    ASSERT_TRUE(o.has_lateral);
+    EXPECT_DOUBLE_EQ(o.lateral,lateral);
+    auto s=state(); s.rot=M3::Identity();
+    s.vel=V3(-.002786856,.013236958,.004837619);
+    P24 p=P24::Identity()*.001;
+    ASSERT_TRUE(update(s,p,o,V3::Zero(),c));
+    EXPECT_LT(std::abs(s.vel.y()-lateral),.003);
+    EXPECT_GT(s.vel.x(),0);
+    EXPECT_DOUBLE_EQ(s.vel.z(),.004837619);
+    EXPECT_LT(std::hypot(s.vel.x(),s.vel.y()),.01);
+    EXPECT_TRUE(p.isApprox(p.transpose(),1e-12));
+    EXPECT_GE(Eigen::SelfAdjointEigenSolver<P24>(p).eigenvalues().minCoeff(),0);
+  }
+}
+TEST(ScanLateral, DoesNotInferRestOrOverrideVetoes) {
+  for (int k=0;k<9;k++) {
+    auto c=config(); c.scan_lateral=k!=0;
+    Evidence e(c); e.reset(epoch);
+    if(k!=5) fill(e,.005);
+    auto m=motion(); m.velocity.x()=.005;
+    if(k==1) m.max_gyro=.01;
+    if(k==2) m.velocity.y()=.013;
+    if(k==3) m.velocity.x()=-.02;
+    if(k==4) m.max_gyro=.5;
+    if(k==6) m.geometry_valid=false;
+    if(k==7) m.receipt_end-=200000000;
+    if(k==8) m.velocity.y()=NAN;
+    auto o=e.qualify(m,now,base+now);
+    EXPECT_FALSE(o.has_lateral);
+    EXPECT_EQ(o.kind,k<2?Observation::Forward:Observation::Unavailable);
+  }
+}
+TEST(ScanLateral, RestAndTravelTransitionsRequireNewCompleteEvidence) {
+  auto c=config(); c.scan_lateral=true;
+  Evidence e(c); e.reset(epoch);
+  for(int i=0;i<5;i++) {
+    auto m=motion();
+    const int64_t offset=i*400000000LL;
+    m.begin+=offset; m.end+=offset;
+    m.receipt_begin+=offset; m.receipt_end+=offset;
+    for(int64_t t=offset+(i?30000000:80000000);t<=offset+now;t+=10000000) {
+      const bool moving=i==2 || (i==1 && t>m.begin+100000000) ||
+                        (i==3 && t<m.begin+100000000);
+      ASSERT_TRUE(e.add(names(),std::vector<double>(12,moving?.012/.0275:0.),
+                        t,base+t,t,base+t,epoch));
+    }
+    if(i==2) m.velocity.x()=.012;
+    auto o=e.qualify(m,now+offset,base+now+offset);
+    EXPECT_EQ(o.kind,i%2?Observation::Unavailable:(i==2?Observation::Forward:Observation::Rest));
+    EXPECT_EQ(o.has_lateral,i==2);
+  }
+}
+#endif
 TEST(WheelFilter, RestUpdatesStateCovarianceAndCoupledBias) {
   auto s=state();P24 l=P24::Identity()*.03;l(18,12)=.005;P24 p=l*l.transpose();
   auto old=p;auto bias=s.ba;Observation o;o.kind=Observation::Rest;o.variance=1e-6;
