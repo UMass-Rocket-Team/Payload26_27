@@ -1,14 +1,15 @@
 # Navigation D: goal brief for a fresh Codex session
 
-**Current checkpoint, December 25, 2026:** Phase 1 was executed and the user
-approved Phase 2. See the [Phase 2 report](navigation_component_d_phase2_delivery_report.md)
-and latest handoff. LiDAR publication blocking is located; a separate estimator
-receipt gap remains unresolved. No supported repair or fresh qualification is
-established. Goal and Phase 2 remain incomplete and pause for review of a proposed
-LiDAR-only policy comparison, because the current approval explicitly preserves
-LiDAR transport policy. No Phase 3 or driving ran. Do not repeat satisfied
-approval questions or existing batches. The original proposed goal and starting
-prompt below are retained as governing scope/history.
+**Current checkpoint, December 25, 2026, Eastern time.** The single approved
+Phase 3 first-lane attempt failed. See the
+[first-lane report](navigation_component_d_phase3_first_lane_report.md)
+and [handoff](navigation_component_d_clock_delivery_handoff.md). All three
+stationary reports reproduced on the unchanged qualified configuration.
+Lane input fidelity passed. A track command 1 ms ahead of the selector's
+local clock caused authority revocation. The rover stopped short of the
+target. The overall goal is incomplete and paused for review. No automatic
+retry, guard change or further motion is authorized. The original brief
+follows for scope and history.
 
 December 25, 2026. This document defines a proposed goal and its review
 checkpoints. Writing or reading it does not authorize runtime work. The user's

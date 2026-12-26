@@ -213,3 +213,69 @@ def test_motion_requires_distinct_full_stationary_set():
                    dict(collection=dict(stage='disarmed_delivery_diagnostic',candidate=True))):
         with pytest.raises(AssertionError):
             require_stationary_set([*reports[:2],dict(reports[2],**change)])
+
+
+@pytest.mark.parametrize('loopback', [True, False])
+def test_estimator_only_profile_and_reversal(tmp_path, loopback):
+    prefix, clock = fixture(tmp_path)
+    folder = tmp_path/'diagnostic'
+    folder.mkdir()
+    rig = SimpleNamespace(folder=folder, clock_bridge_prefix=prefix, env={})
+    fixtures = Path(__file__).parent/'fixtures'
+    probe = tmp_path/'trace.so'
+    probe.write_bytes(b'synthetic, never loaded')
+    profile = fixtures/'estimator_loopback_udp.xml'
+    parent = dict(os.environ)
+    configure_clock_bridge(rig, clock_participant_profile=clock, intake_probe=probe,
+        imu_participant_profile=fixtures/'imu_loopback_udp.xml',
+        lidar_participant_profile=fixtures/'lidar_loopback_udp.xml',
+        estimator_participant_profile=profile if loopback else None)
+    ns = dict(localization=SimpleNamespace(Node=lambda **kwargs: kwargs))
+    source = rig.clock_authority.read_text()
+    compile(source, 'authority', 'exec')
+    exec(source[source.index('_original_node ='):], ns)
+    node = ns['localization'].Node
+    env = node(name='rover_point_lio', additional_env={'KEEP':'yes'})['additional_env']
+    assert env['KEEP']=='yes' and env['ROVER_INTAKE_TRACE']==str(folder/'intake.bin')
+    assert node(name='rover_body_odometry') == {'name':'rover_body_odometry'}
+    assert dict(os.environ) == parent and 'FASTRTPS_DEFAULT_PROFILES_FILE' not in rig.env
+    copy = folder/'estimator-participant-profile.xml'
+    assert copy.exists() == loopback
+    if loopback:
+        assert copy.read_bytes() == profile.read_bytes()
+        assert env['FASTRTPS_DEFAULT_PROFILES_FILE']==str(copy)
+        assert env['ROS_AUTOMATIC_DISCOVERY_RANGE']=='SYSTEM_DEFAULT'
+        assert env['RMW_FASTRTPS_USE_QOS_FROM_XML']=='0'
+    else:
+        assert not any(key.startswith(('ROS_', 'FAST', 'RMW_')) for key in env)
+    for sensor in ('clock','imu','lidar'):
+        assert (folder/(sensor+'-participant-profile.xml')).exists()
+        script, = folder.glob('launch-'+sensor+'*.py')
+        assert str(copy) not in script.read_text()
+    manifest = json.loads((folder/'clock-bridge-manifest.json').read_text())
+    assert bool(configuration_identity(manifest)['estimator_participant_profile_sha256']) == loopback
+    with pytest.raises(AssertionError, match='requalify'):
+        require_qualified_configuration(configuration_identity(manifest), prefix, clock)
+
+
+def test_stationary_estimator_profile_identity(tmp_path):
+    prefix, clock = fixture(tmp_path)
+    folder = tmp_path/'stationary'
+    folder.mkdir()
+    rig = SimpleNamespace(folder=folder, clock_bridge_prefix=prefix, env={})
+    profiles = [Path(__file__).parent/'fixtures'/f'{name}_loopback_udp.xml'
+                for name in ('imu', 'lidar', 'estimator')]
+    imu, lidar, estimator = profiles
+    configure_clock_bridge(rig, clock_participant_profile=clock, clock_publication_mode='SYNCHRONOUS',
+                           imu_participant_profile=imu, lidar_participant_profile=lidar,
+                           estimator_participant_profile=estimator)
+    source = rig.clock_authority.read_text()
+    assert 'LD_PRELOAD' not in source and 'ROVER_INTAKE_TRACE' not in source
+    recorded = configuration_identity(json.loads((folder/'clock-bridge-manifest.json').read_text()))
+    require_qualified_configuration(recorded, prefix, clock, *profiles)
+    for other in (None, lidar):
+        with pytest.raises(AssertionError, match='requalify'):
+            require_qualified_configuration(recorded, prefix, clock, imu, lidar, other)
+    with pytest.raises(AssertionError, match='requalify'):
+        require_qualified_configuration(dict(recorded, estimator_participant_profile_sha256=None),
+                                       prefix, clock, *profiles)

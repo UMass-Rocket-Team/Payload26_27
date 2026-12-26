@@ -15,6 +15,8 @@ def generate_launch_description():
     common = {'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)}
     return LaunchDescription([
         DeclareLaunchArgument('use_sim_time', default_value='true'),
+        DeclareLaunchArgument('experimental_track_clock_wait', default_value='false',
+                              choices=['true', 'false']),
         DeclareLaunchArgument('config', default_value=str(control / 'config/cnc.yaml')),
         DeclareLaunchArgument('start_source', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('input_mode', default_value='keyboard', choices=['keyboard', 'scripted']),
@@ -22,7 +24,9 @@ def generate_launch_description():
         Node(package='rover_control', executable='command_gateway', name='command_gateway',
              parameters=[LaunchConfiguration('config'), common], output='screen'),
         Node(package='rover_navigation', executable='command_selector', name='command_selector',
-             parameters=[common, {'cnc_config': LaunchConfiguration('config')}], output='screen'),
+             parameters=[common, {'cnc_config': LaunchConfiguration('config'),
+                'experimental_track_clock_wait': ParameterValue(
+                    LaunchConfiguration('experimental_track_clock_wait'), value_type=bool)}], output='screen'),
         Node(package='rover_control', executable='command_source', name='command_source',
              condition=IfCondition(LaunchConfiguration('start_source')),
              parameters=[LaunchConfiguration('config'), common,

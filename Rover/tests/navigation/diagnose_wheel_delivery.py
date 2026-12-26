@@ -27,7 +27,9 @@ class DeliveryRig(WheelRig):
                  sample_clock_thread=False, clock_publication_mode=None, capture_blocked_stack=False,
                  clock_builtin_transports=None, clock_participant_profile=None,
                  imu_publication_probe=None, imu_participant_profile=None, lidar_publication_probe=None,
-                 lidar_participant_profile=None, intake_probe=None):
+                 lidar_participant_profile=None, intake_probe=None, estimator_participant_profile=None):
+        assert not estimator_participant_profile or (intake_probe and imu_participant_profile and
+            lidar_participant_profile and clock_participant_profile)
         assert not (lidar_participant_profile or intake_probe) or clock_bridge_prefix
         self.native_clocks, self.ros_clocks = [], []
         self.native_clouds = []
@@ -67,7 +69,8 @@ class DeliveryRig(WheelRig):
                 imu_publication_probe=imu_publication_probe,
                 imu_participant_profile=imu_participant_profile,
                 lidar_publication_probe=lidar_publication_probe,
-                lidar_participant_profile=lidar_participant_profile, intake_probe=intake_probe)
+                lidar_participant_profile=lidar_participant_profile, intake_probe=intake_probe,
+                estimator_participant_profile=estimator_participant_profile)
 
     def spawn(self, command, name):
         if name == 'simulation' and self.clock_bridge_prefix:
@@ -150,6 +153,8 @@ def main():
     parser.add_argument('--imu-participant-profile',type=Path,
                         help='separate review candidate: IMU-process-only XML transport/discovery profile')
     parser.add_argument('--lidar-participant-profile',type=Path)
+    parser.add_argument('--estimator-participant-profile', type=Path,
+                        help='trial-local Point-LIO participant only, requires intake timing and all bridge profiles')
     parser.add_argument('--intake-probe',type=Path)
     parser.add_argument('--aiding-off',action='store_true',help='disarmed aiding-off diagnostic control')
     parser.add_argument('--lidar-publication-probe',type=Path,
@@ -168,7 +173,8 @@ def main():
                       imu_publication_probe=args.imu_publication_probe,
                       imu_participant_profile=args.imu_participant_profile,
                       lidar_publication_probe=args.lidar_publication_probe,
-                      lidar_participant_profile=args.lidar_participant_profile, intake_probe=args.intake_probe)
+                      lidar_participant_profile=args.lidar_participant_profile, intake_probe=args.intake_probe,
+                      estimator_participant_profile=args.estimator_participant_profile)
     report = dict(status='INCOMPLETE', stage='disarmed_delivery_diagnostic',
                   collection_wall_s=args.collection_wall_s, phases=[], candidate=not args.aiding_off,
                   source_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())

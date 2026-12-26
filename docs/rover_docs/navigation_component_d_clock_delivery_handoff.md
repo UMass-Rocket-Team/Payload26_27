@@ -1,6 +1,133 @@
 # Navigation D: fresh-agent handoff for clock delivery remediation
 
-## Latest checkpoint: Phase 2 diagnosis; LiDAR publication wait located
+## Latest checkpoint — Phase 3 first lane failed on command authority
+
+December 25, 2026, Eastern time. **Stopped for review. The one approved
+attempt has been used. No retry.** The goal remains incomplete and Component D
+remains PARTIAL. Read the [first-lane report](navigation_component_d_phase3_first_lane_report.md)
+and the [goal brief](navigation_component_d_delivery_goal.md).
+
+**P3** is `Rover/artifacts/navigation/d-first-lane-phase3-20261226T002112739702416Z/`.
+
+- All three E2 stationary scores reproduced exactly. Preflight verified 59
+  file identities. The four live participant checks passed before motion.
+  Lifecycle readiness passed. No implementation, profile, model, route,
+  timestamp, threshold or safety guard changed.
+- One FollowPath attempt targeted the original 2.4 m first lane. The
+  selector saw track stamp 16.024 s at local ROS 16.023 s. Age **−1 ms**
+  triggered revocation. The rejected command was never forwarded. Cancellation
+  was acknowledged, outputs went to zero and the tracker verified stopped at
+  ROS 17.119 s while still in FAULT. No re-arm, spin or further action ran.
+- Full-window input fidelity PASS, 13,561 IMUs with zero missing, duplicate
+  or future callbacks. Both late-stop measurements are within limits.
+  Endpoint error 1.280246 m exceeds 0.10 m. **Original lane score FAIL**.
+  The original and qualified score functions agreed. Both CLI JSON writers
+  failed on NumPy int64, so P3/`export-scores.py` performed lossless integer
+  serialization offline. Both original error logs remain.
+- Read P3/`original-score.json`, `qualified-score.json`,
+  `authority-review.json`, `preflight.json` and the full `first-lane/`
+  recording. Logs restored, original container stopped. Earlier checkpoints
+  below are history. Never reuse a trial directory or clean the dirty tree.
+
+### Restart only after review
+
+> Preserve the failed attempt. The selector's negative age is established,
+> but the ordering of clock updates and command delivery inside the selector
+> remains unresolved. Review the proposed disarmed timing investigation
+> before further experiments. No new motion is authorized. Preserve the
+> negative-age guard. Any relevant implementation change requires fresh
+> stationary qualification. No turns, full route, defaults or E/F/G.
+
+## Earlier checkpoint — fresh Phase 2 stationary set passed
+
+December 25, 2026, Eastern time. **Paused for review before Phase 3 or
+driving. Overall goal incomplete. Component D remains PARTIAL.** Read the
+[estimator comparison and qualification report](navigation_component_d_phase2_estimator_report.md)
+and [goal brief](navigation_component_d_delivery_goal.md). The user approved
+the estimator-only change. Earlier approval requests below are historical.
+
+**E2** is `Rover/artifacts/navigation/d-estimator-phase2-20261226T000031307104450Z/`.
+
+- Both aided estimator loopback diagnostics held intake waits below 14 ms.
+  The first failed during controller lifecycle configuration. The client
+  timed out after 15 s and a later query showed inactive. The second collected
+  its full window. Stationary tests omit action servers, so this risk remains.
+- Original estimator LOCALHOST reversal reproduced 333.658 ms in
+  `rcl_wait` spanning a processing-age latch. Ten queued IMUs exceeded 150 ms
+  while the main thread also stalled. Clock, IMU and LiDAR bridges kept
+  publishing. The internal cause and lock owner remain unresolved.
+- The strict opt-in uses the same three bridge profiles plus the Point-LIO
+  loopback XML. All six actual transport audits and 19 targeted tests passed.
+  Control and both aided windows PASS on the final setup. Both scorers agree
+  on all 26,759 IMUs, with no missing, duplicate or future callbacks. Both
+  geometry gates passed. No lane or driving attempt ran.
+- E2 contains the complete recordings, protocols, source diff, actual audits,
+  `review.json`, `verified-batch-review.json`, `independent-check.json` and
+  closeout records. Original logs are restored and the container is stopped.
+
+### Restart after Phase 3 review
+
+> Keep the goal paused until the user reviews the original first lane. Do
+> not repeat completed batches or earlier approvals. Use E2's exact tested
+> configuration and three current scores as detailed in the latest report.
+> Revalidate identities, preserve all failures and stop on unresolved startup
+> or authority faults. Any relevant change invalidates the stationary set.
+> No isolated turns, full route, defaults or E/F/G.
+
+## Earlier checkpoint — Phase 2 stationary set failed
+
+December 25, 2026. **Paused for review. Phase 2 and the overall goal are
+incomplete. Component D remains PARTIAL. No Phase 3 or driving.** Read the
+[LiDAR comparison and stationary report](navigation_component_d_phase2_lidar_report.md)
+and [goal brief](navigation_component_d_delivery_goal.md). Earlier scope decisions
+below are historical. The user approved the LiDAR-only comparison and passive
+estimator intake tracing. Both are complete. Do not repeat those approvals or
+the earlier wheel, clock, IMU or Phase 2 approval questions.
+
+The new artifact root **L2** is
+`Rover/artifacts/navigation/d-lidar-phase2-20261225T200923195078690Z/`.
+Preserve all six runs and every prior recording. Do not reset the dirty tree.
+
+- The XML passed schema validation before wiring. All six effective transport
+  audits passed. Clock and IMU profiles stayed fixed, LiDAR used isolated
+  loopback except on reversal, and Point-LIO retained LOCALHOST and SHM.
+  Original timestamps, QoS, age and queue limits remain in force.
+- Aided loopback 1 failed before readiness. LiDAR publication peaked at
+  2.235 ms. The identified estimator intake thread spent 333.963 and
+  213.328 ms inside `rcl_wait`. The later jump over 453 IMU stamps was
+  already visible at take return. Independent ROS saw them all before latch.
+  Loopback 2 and the original-policy reversal collected 15 seconds each.
+  The earlier LiDAR publication block and this intake failure are distinct.
+  The reason the participant did not deliver in time is unresolved.
+- The opt-in strict runner and scorer now bind both sensor bridge identities
+  and the complete stationary set. Without the diagnostic interposers,
+  control PASS, aided 1 PASS, aided 2 FAIL before window. A 333.581 ms
+  receipt gap preceded a jump over 228 stamps. All 228 appear in native and
+  independent ROS journals. The original scorer agreed. **No lane readiness.**
+- 16 targeted tests passed. L2 contains `phase2-source.diff`, the two declared
+  protocols, full command arrays, transport audits, `batch-review.json`,
+  original and current scores, source snapshots and restoration records.
+  Original candidate logs are restored and `thirsty_easley` is stopped.
+
+### Next scope decision
+
+Review the [concrete proposal](navigation_component_d_phase2_lidar_report.md#decision-for-review)
+before any further experiment. It would apply explicit loopback UDP **only
+to the estimator participant** with the three tested bridge profiles held
+fixed, for two disarmed aided diagnostics and one estimator-policy reversal.
+This extension is unapproved and unimplemented. It could affect every endpoint
+on that participant. No further run, motion, production change or E/F/G work
+is authorized by this checkpoint.
+
+### Restart after review
+
+> Read the latest LiDAR report and L2 final checkpoint. Honor the user's
+> decision on estimator participant scope. Do not repeat the completed batches
+> to select a passing subset. Preserve all evidence, dirty source and guards.
+> A supported repair and fresh complete control plus two aided passes on one
+> exact configuration are still required. Pause before Phase 3 or driving.
+
+## Earlier checkpoint: Phase 2 diagnosis; LiDAR publication wait located
 
 December 25, 2026. **Phase 2 incomplete; overall goal incomplete; Component D
 PARTIAL / not accepted.** The user approved Phase 2 and required fixed tested

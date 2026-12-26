@@ -1,6 +1,6 @@
 """D command authority. No velocity limiting, controller, or mission policy.
 
-Only receive() may release a nonzero request, once, with its original stamp.
+Commands are accepted once with their original stamp and receipt time.
 Control generations fence the trusted internal caller; TwistStamped has no ID.
 Terminal acknowledgment plus fresh stopped feedback fences action publishers.
 """
@@ -23,10 +23,25 @@ class Command:
     angular: tuple
 
 
+@dataclass(frozen=True)
+class PendingTrack:
+    command: Command
+    message: object
+    receipt: int
+    generation: int
+    source: str
+    action: tuple
+    fence: tuple
+
+    @property
+    def deadline(self):
+        return self.receipt + 2_000_000
+
+
 class CommandAuthority:
     SOURCES = ('disarmed', 'manual', 'scripted', 'track', 'spin', 'idle')
 
-    def __init__(self, reference_config, timeout_s):
+    def __init__(self, reference_config, timeout_s, *, track_clock_wait=False):
         if not math.isfinite(timeout_s) or timeout_s <= 0:
             raise ValueError('positive finite shared command timeout required')
         self.config = reference_config
@@ -41,8 +56,11 @@ class CommandAuthority:
         self.neutral = False
         self.events = []
         self.rejected_timing = None
+        self.track_clock_wait = track_clock_wait
+        self.pending_track = None
 
     def revoke(self, reason, mono):
+        self.pending_track = None
         if self.armed or self.reason != reason:
             self.events.append(dict(event='revoke', generation=self.generation,
                                     reason=reason, monotonic_ns=mono))
@@ -74,6 +92,8 @@ class CommandAuthority:
         elif (mono - self.last_command[1] >= self.budget
               or ros - self.last_command[0] >= self.budget):
             self.revoke('selected source expired', mono)
+        if self.pending_track is not None and mono >= self.pending_track.deadline:
+            self.revoke('track clock confirmation expired', mono)
 
     def _generation(self, generation):
         if type(generation) is not int or generation != self.generation:
@@ -161,12 +181,36 @@ class CommandAuthority:
         self._generation(generation)
         if not self.armed:
             raise AuthorityError('explicit re-arm required')
-        self.lease = mono
+        if self.pending_track is None:
+            self.lease = mono
 
-    def receive(self, source, command, ros, mono):
+    def receive(self, source, command, ros, mono, *, message=None):
         self.tick(ros, mono)
         if source != self.source or source in ('disarmed', 'idle'):
             return False
+        if self.pending_track is not None:
+            self.revoke('conflicting selected command during clock wait', mono)
+            return False
+        return self._evaluate(source, command, ros, mono, mono, message)
+
+    def confirm(self, pending, ros, mono):
+        """Only the current slot may be released, after a local clock update."""
+        if pending is None or pending is not self.pending_track:
+            return False
+        self.tick(ros, mono)
+        if self.pending_track is None:
+            return False
+        if (not self.armed or self.source != pending.source
+                or self.generation != pending.generation or self.pending_action != pending.action
+                or pending.fence != (self.fence_ros, self.fence_mono)):
+            self.revoke('track authority changed during clock wait', mono)
+            return False
+        if ros < pending.command.stamp_ns:
+            return False
+        self.pending_track = None
+        return self._evaluate(pending.source, pending.command, ros, mono, pending.receipt, pending.message)
+
+    def _evaluate(self, source, command, ros, mono, receipt, message):
         try:
             values = command.linear + command.angular
             if (len(command.linear) != 3 or len(command.angular) != 3
@@ -181,9 +225,12 @@ class CommandAuthority:
         except AuthorityError as exc:
             self.revoke(str(exc), mono)
             return False
-        if command.stamp_ns <= self.fence_ros or mono <= self.fence_mono:
+        if command.stamp_ns <= self.fence_ros or receipt <= self.fence_mono:
             return False  # queued old phase traffic cannot refresh authority
-        if not 0 <= ros - command.stamp_ns < self.budget:
+        wait = (self.track_clock_wait and self.armed and source == 'track'
+                and self.pending_action is not None and command.stamp_ns - ros == 1_000_000
+                and any(values))
+        if not wait and not 0 <= ros - command.stamp_ns < self.budget:
             self.rejected_timing = dict(source=source, stamp_ns=command.stamp_ns,
                                         receipt_ros_ns=ros, age_ns=ros-command.stamp_ns)
             self.revoke('expired or future selected command', mono)
@@ -204,7 +251,12 @@ class CommandAuthority:
         if self.last_command is not None and command.stamp_ns <= self.last_command[0]:
             self.revoke('duplicate or regressing selected stamp', mono)
             return False
-        self.last_command = command.stamp_ns, mono
+        if wait:
+            self.pending_track = PendingTrack(command, message, receipt, self.generation,
+                                              source, self.pending_action,
+                                              (self.fence_ros, self.fence_mono))
+            return False
+        self.last_command = command.stamp_ns, receipt
         return True
 
     def status(self):

@@ -38,7 +38,7 @@ def module(name, path):
 class WheelRig(PivotRig):
     def __init__(self, folder, prefix, candidate, observer, estimator_source, *,
                  clock_bridge_prefix=None, clock_participant_profile=None,
-                 imu_participant_profile=None, lidar_participant_profile=None):
+                 imu_participant_profile=None, lidar_participant_profile=None, estimator_participant_profile=None):
         self._wheel_clock_trial = False
         assert clock_participant_profile is None or clock_bridge_prefix
         self.full_odometry, self.canonical_odometry, self.native_imu, self.cloud_manifest = [], [], [], []
@@ -120,7 +120,8 @@ class WheelRig(PivotRig):
             configure_clock_bridge(self, clock_participant_profile=clock_participant_profile,
                                    clock_publication_mode='SYNCHRONOUS',
                                    imu_participant_profile=imu_participant_profile,
-                                   lidar_participant_profile=lidar_participant_profile)
+                                   lidar_participant_profile=lidar_participant_profile,
+                                   estimator_participant_profile=estimator_participant_profile)
             self._wheel_clock_trial = True
 
     def spawn(self, command, name):
@@ -281,9 +282,15 @@ def main():
     parser.add_argument('--clock-participant-profile', type=Path)
     parser.add_argument('--imu-participant-profile', type=Path)
     parser.add_argument('--lidar-participant-profile', type=Path)
+    parser.add_argument('--estimator-participant-profile', type=Path,
+                        help='opt-in tested Point-LIO participant profile, requires all bridge profiles')
     parser.add_argument('--companion-fidelity-reports', type=Path, nargs=2)
     args = parser.parse_args()
     sensors = (args.imu_participant_profile, args.lidar_participant_profile)
+    if args.estimator_participant_profile:
+        assert all(sensors), 'estimator comparison requires both sensor profiles'
+        fixture = Path(__file__).parent/'fixtures/estimator_loopback_udp.xml'
+        assert args.estimator_participant_profile.read_bytes() == fixture.read_bytes()
     if any(sensors):
         assert args.clock_bridge_prefix and args.clock_participant_profile and all(sensors)
         for sensor, path in zip(('clock', 'imu', 'lidar'), (args.clock_participant_profile, *sensors)):
@@ -302,7 +309,7 @@ def main():
         assert fidelity['estimator_sha256'] == hashlib.sha256(binary.read_bytes()).hexdigest()
         from clock_bridge_trial import require_qualified_configuration
         require_qualified_configuration(fidelity.get('clock_bridge'),args.clock_bridge_prefix,
-                                        args.clock_participant_profile,*sensors)
+                                        args.clock_participant_profile,*sensors,args.estimator_participant_profile)
         if any(sensors):
             from clock_bridge_trial import require_stationary_set
             assert args.companion_fidelity_reports, 'require one control and two aided reports'
@@ -316,7 +323,8 @@ def main():
             assert lane.get('clock_bridge') == fidelity.get('clock_bridge'), 'lane used a different clock configuration'
     rig = WheelRig(args.output, args.estimator_prefix, args.candidate, args.observer, args.estimator_source,
                    clock_bridge_prefix=args.clock_bridge_prefix,clock_participant_profile=args.clock_participant_profile,
-                   imu_participant_profile=sensors[0], lidar_participant_profile=sensors[1])
+                   imu_participant_profile=sensors[0], lidar_participant_profile=sensors[1],
+                   estimator_participant_profile=args.estimator_participant_profile)
     report = dict(status='INCOMPLETE', stage=args.stage, candidate=args.candidate, phases=[])
     def mark(name):
         report['phases'].append(dict(name=name, ros_ns=rig.now_ns, monotonic_ns=time.monotonic_ns()))

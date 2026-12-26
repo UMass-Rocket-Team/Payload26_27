@@ -12,7 +12,8 @@ def configure_clock_bridge(rig, *, clock_participant_profile=None,
                            clock_builtin_transports=None, sample_clock_thread=False,
                            capture_blocked_stack=False, imu_publication_probe=None,
                            imu_participant_profile=None, lidar_publication_probe=None,
-                           lidar_participant_profile=None, intake_probe=None):
+                           lidar_participant_profile=None, intake_probe=None,
+                           estimator_participant_profile=None):
     shutil.copy2(__file__, rig.folder/"clock-bridge-trial.py")
     binary = rig.clock_bridge_prefix/'lib/ros_gz_bridge/parameter_bridge'
     library = rig.clock_bridge_prefix/'lib/libros_gz_bridge.so'
@@ -86,16 +87,25 @@ def configure_clock_bridge(rig, *, clock_participant_profile=None,
     source = authority.read_text().replace(
         'ROOT = Path(__file__).resolve().parents[2]', f'ROOT = Path({str(simulation.parents[2])!r})')
     source = source.replace("str(ROOT / 'launch/simulation/view_rover_launch.py')", repr(str(wrapper)))
+    estimator_env = {}
+    if estimator_participant_profile:
+        estimator_copy = rig.folder/'estimator-participant-profile.xml'
+        shutil.copy2(estimator_participant_profile, estimator_copy)
+        estimator_env = dict(ROS_AUTOMATIC_DISCOVERY_RANGE='SYSTEM_DEFAULT',
+                             FASTRTPS_DEFAULT_PROFILES_FILE=str(estimator_copy),
+                             RMW_FASTRTPS_USE_QOS_FROM_XML='0')
+    env = estimator_env.copy()
     if intake_probe:
         probe = rig.folder/'libintake_probe.so'
         shutil.copy2(intake_probe, probe)
-        env = dict(LD_PRELOAD=str(probe)+' '+os.environ.get('LD_PRELOAD',''),
+        env.update(LD_PRELOAD=str(probe)+' '+os.environ.get('LD_PRELOAD',''),
                    ROVER_INTAKE_TRACE=str(rig.folder/'intake.bin'),
                    ROVER_INTAKE_THREAD=str(rig.folder/'intake-thread.txt'))
+    if env:
         source += ('\n_original_node = localization.Node\n'
                    'def _intake_node(**kwargs):\n'
                    '    if kwargs.get("name") == "rover_point_lio":\n'
-                   f'        kwargs["additional_env"] = {env!r}\n'
+                   f'        kwargs["additional_env"] = dict(kwargs.get("additional_env") or {{}}, **{env!r})\n'
                    '    return _original_node(**kwargs)\n'
                    'localization.Node = _intake_node\n')
     rig.clock_authority = rig.folder/'clock-authority.launch.py'
@@ -111,6 +121,8 @@ def configure_clock_bridge(rig, *, clock_participant_profile=None,
         setup_source_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         imu_probe_sha256=imu_probe_sha256,
         lidar_probe_sha256=lidar_probe_sha256,
+        estimator_participant_environment=estimator_env,
+        estimator_participant_profile_sha256=digest(estimator_copy) if estimator_participant_profile else None,
         intake_probe_sha256=hashlib.sha256(probe.read_bytes()).hexdigest() if intake_probe else None,
         lidar_participant_environment=lidar_environment,
         lidar_participant_profile_sha256=hashlib.sha256(lidar_participant_profile.read_bytes()).hexdigest()
@@ -136,7 +148,7 @@ def configuration_identity(manifest):
         "binary_sha256", "library_sha256", "participant_profile_sha256",
         "reliability_override", "publication_mode_override", "builtin_transports_override", "rmw",
         "setup_source_sha256", "imu_probe_sha256", "imu_participant_profile_sha256", "lidar_probe_sha256",
-        "intake_probe_sha256", "lidar_participant_profile_sha256", "sensor_setup")}
+        "intake_probe_sha256", "estimator_participant_profile_sha256", "lidar_participant_profile_sha256", "sensor_setup")}
 
 
 def digest(path):
@@ -150,19 +162,21 @@ def sensor_setup():
     files = ('tests/navigation/run_wheel_aid_gate.py', 'tests/navigation/score_wheel_aid_gate.py',
              'tests/navigation/authority_sim.launch.py', 'launch/simulation/view_rover_launch.py',
              'config/sensors/imu_bridge.yaml', 'config/sensors/lidar_bridge.yaml')
-    return dict(binary_sha256=digest(lib/'ros_gz_bridge/parameter_bridge'),
+    return dict(rmw_sha256=digest(lib/'librmw_fastrtps_cpp.so'),
+                binary_sha256=digest(lib/'ros_gz_bridge/parameter_bridge'),
                 library_sha256=digest(lib/'libros_gz_bridge.so'),
                 procedure={name:digest(root/name) for name in files})
 
 
-def requested_configuration(prefix, profile, imu=None, lidar=None):
+def requested_configuration(prefix, profile, imu=None, lidar=None, estimator=None):
     if prefix is None:
-        assert profile is None and imu is None and lidar is None
+        assert profile is None and imu is None and lidar is None and estimator is None
         return None
     from rclpy.utilities import get_rmw_implementation_identifier
     return configuration_identity(dict(
         sensor_setup=sensor_setup() if imu or lidar else None,
         imu_participant_profile_sha256=digest(imu) if imu else None,
+        estimator_participant_profile_sha256=digest(estimator) if estimator else None,
         lidar_participant_profile_sha256=digest(lidar) if lidar else None,
         binary_sha256=hashlib.sha256((prefix/'lib/ros_gz_bridge/parameter_bridge').read_bytes()).hexdigest(),
         library_sha256=hashlib.sha256((prefix/'lib/libros_gz_bridge.so').read_bytes()).hexdigest(),
@@ -171,8 +185,8 @@ def requested_configuration(prefix, profile, imu=None, lidar=None):
         publication_mode_override='SYNCHRONOUS',rmw=get_rmw_implementation_identifier()))
 
 
-def require_qualified_configuration(recorded, prefix, profile, imu=None, lidar=None):
-    assert recorded == requested_configuration(prefix,profile,imu,lidar), (
+def require_qualified_configuration(recorded, prefix, profile, imu=None, lidar=None, estimator=None):
+    assert recorded == requested_configuration(prefix,profile,imu,lidar,estimator), (
         'requalify the exact bridge executable/library/profile/procedure before motion')
 
 
@@ -198,7 +212,7 @@ def verify_stationary_processes(folder, config, gate):
         assert env['ROS_DOMAIN_ID'] == '219'
         assert not env.get('LD_PRELOAD') and 'FASTDDS_DEFAULT_PROFILES_FILE' not in env
         assert 'FASTDDS_BUILTIN_TRANSPORTS' not in env
-        assert any(p.endswith('/librmw_fastrtps_cpp.so') for p in proc['libraries'])
+        assert proc['libraries']['/opt/ros/jazzy/lib/librmw_fastrtps_cpp.so'] == setup['rmw_sha256']
         return proc, env
     setup = config['sensor_setup']
     runner = 'tests/navigation/run_wheel_aid_gate.py'
@@ -207,21 +221,29 @@ def verify_stationary_processes(folder, config, gate):
         Path(__file__).with_name('score_wheel_aid_gate.py'))
     assert config['setup_source_sha256'] == digest(folder/'clock-bridge-trial.py') == digest(Path(__file__))
     assert not any(config[k] for k in ('imu_probe_sha256','lidar_probe_sha256','intake_probe_sha256'))
+    def verify_loopback(sensor, proc, env, profile_hash):
+        profile = folder/(sensor+'-participant-profile.xml')
+        assert digest(profile) == profile_hash
+        assert Path(env['FASTRTPS_DEFAULT_PROFILES_FILE']) == profile.resolve()
+        assert env['ROS_AUTOMATIC_DISCOVERY_RANGE'] == 'SYSTEM_DEFAULT'
+        assert env['RMW_FASTRTPS_USE_QOS_FROM_XML'] == '0'
+        assert env.get('RMW_FASTRTPS_PUBLICATION_MODE') == ('SYNCHRONOUS' if sensor=='clock' else None)
+        names = proc['thread_names'].values()
+        assert any(t.startswith('dds.udp.') for t in names)
+        assert not any('shm' in t for t in names)
+
     for sensor in ('clock','imu','lidar'):
         clock = sensor == 'clock'
         proc, env = process(sensor if clock else sensor+'-publish')
         expected = config if clock else setup
         assert proc['executable_sha256'] == expected['binary_sha256']
         assert expected['library_sha256'] in proc['libraries'].values()
-        profile = folder/(sensor+'-participant-profile.xml')
-        assert digest(profile) == config[('' if clock else sensor+'_')+'participant_profile_sha256']
-        assert Path(env['FASTRTPS_DEFAULT_PROFILES_FILE']) == profile.resolve()
-        assert env['ROS_AUTOMATIC_DISCOVERY_RANGE'] == 'SYSTEM_DEFAULT'
-        assert env['RMW_FASTRTPS_USE_QOS_FROM_XML'] == '0'
-        assert env.get('RMW_FASTRTPS_PUBLICATION_MODE') == ('SYNCHRONOUS' if clock else None)
-        assert not any('shm' in t for t in proc['thread_names'].values())
+        verify_loopback(sensor, proc, env, config[('' if clock else sensor+'_')+'participant_profile_sha256'])
     proc, env = process('intake')
     assert proc['executable_sha256'] == gate['estimator_binary']
-    assert env['ROS_AUTOMATIC_DISCOVERY_RANGE'] == 'LOCALHOST'
-    assert 'FASTRTPS_DEFAULT_PROFILES_FILE' not in env
-    assert any('shm' in t for t in proc['thread_names'].values())
+    if config['estimator_participant_profile_sha256']:
+        verify_loopback('estimator', proc, env, config['estimator_participant_profile_sha256'])
+    else:
+        assert env['ROS_AUTOMATIC_DISCOVERY_RANGE'] == 'LOCALHOST'
+        assert 'FASTRTPS_DEFAULT_PROFILES_FILE' not in env
+        assert any('shm' in t for t in proc['thread_names'].values())

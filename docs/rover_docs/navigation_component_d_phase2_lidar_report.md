@@ -147,6 +147,8 @@ cd /workspaces/Payload26_27/Rover
 source /opt/ros/jazzy/setup.bash
 source /workspaces/Payload26_27/Rover/install/local_setup.bash
 L2=artifacts/navigation/d-lidar-phase2-20261225T200923195078690Z
+python3 -c 'from lxml import etree as e; import sys; e.XMLSchema(e.parse("/opt/ros/jazzy/share/fastRTPS_profiles.xsd")).assertValid(e.parse(sys.argv[1]))' \
+  artifacts/navigation/d-delivery-phase2-20261225T193647570211Z/proposed-lidar-loopback.xml
 cmake -S tests/navigation/delivery_probe -B "$L2/build" -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build "$L2/build" --target intake_probe probe_smoke --parallel 1
 python3 -m pytest -q tests/navigation/test_{clock_bridge_trial,wheel_aid_scoring,delivery_input_analysis}.py
@@ -157,7 +159,8 @@ do
   python3 -B tests/navigation/analyze_delivery_inputs.py "$L2/$name" --output "$L2/$name-analysis.json"
 done
 python3 -B "$L2/align-intake.py"
-# After the strict runner changes and second test pass
+# After the strict runner changes
+python3 -m pytest -q tests/navigation/test_{clock_bridge_trial,wheel_aid_scoring,delivery_input_analysis}.py
 python3 "$L2/run-stationary.py"
 python3 -B "$L2/audit_stationary.py" stationary-control stationary-aided-1 stationary-aided-2
 python3 -B "$L2/batch-review.py"
@@ -167,7 +170,9 @@ Isolation tests passed 14/14 before diagnostics and 16/16 before qualification.
 All 970 saved clouds matched their manifest hashes. Each attempt's generated
 logs were saved before restoration. The existing container `thirsty_easley`
 returned to its entry state, stopped with PID 0 and exit code 0. See
-`closeout.json` and `final-changes.json` for restoration and source checks.
+`closeout.json` and `verified-changes.json` for restoration and source checks.
+The preservation check found no change to the 27,755 prior navigation
+artifact entries, 78 vendor files or three original candidate logs.
 
 ## Decision for review
 

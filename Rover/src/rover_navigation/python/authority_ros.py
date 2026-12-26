@@ -3,6 +3,8 @@
 
 import json
 import math
+import hashlib
+import os
 from pathlib import Path
 import signal
 import time
@@ -13,7 +15,8 @@ from nav_msgs.msg import Odometry
 from rcl_interfaces.msg import SetParametersResult
 from rcl_interfaces.srv import SetParametersAtomically
 import rclpy
-from rclpy.clock import Clock, ClockType
+from rclpy.clock import Clock, ClockChange, ClockType, JumpThreshold
+from rclpy.duration import Duration
 from rclpy.node import Node
 from rclpy.executors import ExternalShutdownException
 from rclpy.parameter import Parameter, parameter_value_to_python
@@ -23,6 +26,7 @@ from tf2_msgs.msg import TFMessage
 import yaml
 
 from rover_navigation.authority import AuthorityError, Command, CommandAuthority
+from rover_navigation import authority
 from rover_navigation.reference import Evidence
 from rover_navigation.reference_ros import load_config, rigid, stamp_ns
 
@@ -38,7 +42,28 @@ class SelectorNode(Node):
             'cnc_config', str(control / 'config/cnc.yaml')).value).read_text())['command_gateway']['ros__parameters']
         if reference.body_frame != cnc['body_frame']:
             raise ValueError('selector and shared gateway body frames differ')
-        self.core = CommandAuthority(reference, cnc['source_timeout_sec'])
+        wait = self.declare_parameter('experimental_track_clock_wait', False).value
+        if wait and not self.get_parameter('use_sim_time').value:
+            raise ValueError('track clock wait requires simulation time')
+        self.core = CommandAuthority(reference, cnc['source_timeout_sec'], track_clock_wait=wait)
+        self.trace = []
+        self.wait_timer = None
+        self.notified = self.invalidated = None
+        if wait:
+            # All callbacks use the node's default mutually exclusive group.
+            self.wait_timer = self.create_timer(.002, self.expire,
+                clock=Clock(clock_type=ClockType.STEADY_TIME), autostart=False)
+            self.wake = self.create_guard_condition(self.confirm)
+            self.jump = self.get_clock().create_jump_callback(JumpThreshold(
+                min_forward=Duration(nanoseconds=1), min_backward=Duration(nanoseconds=-1)),
+                post_callback=self.clock_applied)
+            self.trace_root = os.environ.get('D_SELECTOR_TIMING_ROOT')
+            if self.trace_root:
+                files = [Path(__file__).resolve(), Path(authority.__file__).resolve()]
+                identity = dict(pid=os.getpid(), enabled=wait,
+                    files={str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in files})
+                with (Path(self.trace_root)/'selector-identity.json').open('x') as f:
+                    json.dump(identity, f, indent=2)
         self.output = self.create_publisher(TwistStamped, '/rover/cmd_vel', 1)
         self.status_pub = self.create_publisher(String, '/navigation/authority_status', 10)
         self.inputs = []
@@ -57,11 +82,70 @@ class SelectorNode(Node):
     def clocks(self):
         return self.get_clock().now().nanoseconds, time.monotonic_ns()
 
+    def record(self, event, **fields):
+        if self.wait_timer is not None:
+            self.trace.append(dict(event=event, steady_ns=time.monotonic_ns(), **fields))
+
+    def clock_applied(self, jump):
+        # Jazzy holds the clock during the hook. Read now() only after returning.
+        pending = self.core.pending_track
+        if pending is None:
+            return
+        if jump.delta.nanoseconds < 0 or jump.clock_change != ClockChange.ROS_TIME_NO_CHANGE:
+            self.invalidated = pending
+        self.record('clock_applied', delta_ns=jump.delta.nanoseconds, receipt=pending.receipt)
+        self.notified = pending
+        self.wake.trigger()
+
+    def schedule_expiry(self, pending):
+        self.wait_timer.timer_period_ns = max(1, pending.deadline - time.monotonic_ns())
+        self.wait_timer.reset()
+
+    def expire(self):
+        self.wait_timer.cancel()
+        pending = self.core.pending_track
+        if pending is None:
+            return
+        self.record('timer_dispatch', deadline=pending.deadline)
+        ros, mono = self.clocks()
+        self.core.tick(ros, mono)
+        if self.core.pending_track is pending:
+            self.schedule_expiry(pending)
+        else:
+            self.zero()
+            self.publish_status()
+
+    def confirm(self):
+        pending, self.notified = self.notified, None
+        if pending is None or pending is not self.core.pending_track:
+            return
+        ros, mono = self.clocks()
+        if pending is self.invalidated or not self.get_clock().ros_time_is_active:
+            self.core.revoke('clock reset during track wait', mono)
+        elif self.core.confirm(pending, ros, mono):
+            # Validation itself can be preempted. Never publish on a late decision.
+            decision = time.monotonic_ns()
+            if decision < pending.deadline:
+                self.output.publish(pending.message)
+                self.record('release', receipt=pending.receipt, ros_ns=ros,
+                            decision_ns=decision, stamp_ns=pending.command.stamp_ns)
+                self.wait_timer.cancel()
+                self.publish_status()
+                return
+            self.core.revoke('track clock confirmation expired', decision)
+        if not self.core.armed:
+            self.zero()
+            self.publish_status()
+
     def zero(self):
+        if self.wait_timer is not None:
+            self.wait_timer.cancel()
+            self.notified = self.invalidated = None
         msg = TwistStamped()
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.header.frame_id = self.core.config.body_frame
         self.output.publish(msg)
+        self.record('zero', reason=self.core.reason)
 
     def publish_status(self):
         value = json.dumps(self.core.status(), sort_keys=True)
@@ -77,6 +161,7 @@ class SelectorNode(Node):
         self.publish_status()
 
     def receive(self, source, msg):
+        receipt = time.monotonic_ns()
         was_armed = self.core.armed
         try:
             stamp = stamp_ns(msg.header.stamp)
@@ -84,8 +169,20 @@ class SelectorNode(Node):
             stamp = 0
         v, w = msg.twist.linear, msg.twist.angular
         command = Command(stamp, msg.header.frame_id, (v.x, v.y, v.z), (w.x, w.y, w.z))
-        if self.core.receive(source, command, *self.clocks()):
+        ros, mono = self.clocks()
+        previous = self.core.pending_track
+        if self.wait_timer is not None:
+            mono = receipt
+            self.record('receipt', source=source, stamp_ns=stamp, ros_ns=ros, receipt=receipt)
+            if not self.get_clock().ros_time_is_active:
+                self.core.revoke('invalid simulation clock', mono)
+        if self.core.receive(source, command, ros, mono, message=msg):
             self.output.publish(msg)  # original header and all fields; no timer replay
+            self.record('forward', receipt=receipt, stamp_ns=stamp, ros_ns=ros)
+        elif previous is None and self.core.pending_track is not None:
+            pending = self.core.pending_track
+            self.record('pending', receipt=receipt, deadline=pending.deadline)
+            self.schedule_expiry(pending)
         elif was_armed and not self.core.armed:
             self.zero()
         self.publish_status()
@@ -134,11 +231,26 @@ class SelectorNode(Node):
                     raise AuthorityError('unexpected protocol field')
             response.result = SetParametersResult(successful=True, reason=json.dumps(self.core.status()))
         except (ValueError, KeyError, TypeError) as exc:
+            if self.core.pending_track is not None:
+                self.core.revoke('invalid control during track wait', mono)
             response.result = SetParametersResult(successful=False, reason=str(exc))
         if not self.core.armed:
             self.zero()
         self.publish_status()
         return response
+
+    def destroy_node(self):
+        if self.wait_timer is not None:
+            self.jump.unregister()
+            self.wait_timer.cancel()
+            if self.core.pending_track is not None:
+                self.core.revoke('shutdown', time.monotonic_ns())
+                if self.context.ok():
+                    self.zero()
+            if self.trace_root:
+                with (Path(self.trace_root)/'selector-timing.json').open('x') as f:
+                    json.dump(self.trace, f)
+        return super().destroy_node()
 
     def odometry(self, msg):
         try:
