@@ -181,11 +181,140 @@ TEST(ScanLateral, RestAndTravelTransitionsRequireNewCompleteEvidence) {
                         t,base+t,t,base+t,epoch));
     }
     if(i==2) m.velocity.x()=.012;
+#ifdef ROVER_HAS_REST_BALANCE
+    m.quiet.duration=m.end-m.begin;
+    m.quiet.mean=V3(0,0,9.8);
+#endif
     auto o=e.qualify(m,now+offset,base+now+offset);
     EXPECT_EQ(o.kind,i%2?Observation::Unavailable:(i==2?Observation::Forward:Observation::Rest));
     EXPECT_EQ(o.has_lateral,i==2);
+#ifdef ROVER_HAS_REST_BALANCE
+    EXPECT_EQ(o.quiet.duration!=0,i==0||i==4);
+#endif
   }
 }
+#ifdef ROVER_HAS_REST_BALANCE
+#ifdef ROVER_HAS_REPEAT_SCAN_BALANCE
+#ifdef ROVER_HAS_STATIC_MAP_CI
+TEST(StaticMap, RequiresConsecutiveRepeatsAndRecentIndependentSupport) {
+  auto c=config();c.scan_lateral=true;
+  RepeatSupport r;
+  EXPECT_FALSE(r.advance(100000000,191000000,true,true,c));
+  for(int k=0;k<5;k++) {
+    r.start(100000000);
+    ASSERT_TRUE(r.advance(100000000,191000000,true,true,c));
+    c.scan_lateral=k!=4;
+    EXPECT_FALSE(r.advance(k==0?192000000:191000000,k==1?342000000:282000000,
+                           k!=2,k!=3,c));
+    EXPECT_EQ(r.confirmed,0);
+    EXPECT_FALSE(r.advance(282000000,373000000,true,true,c));
+  }
+  c.scan_lateral=true;r.start(100000000);
+  for(int i=0;i<4;i++)EXPECT_TRUE(r.advance(100000000+i*91000000,191000000+i*91000000,true,true,c));
+  EXPECT_FALSE(r.advance(464000000,555000000,true,true,c));
+}
+TEST(StaticMap, QuietVetoDoesNotConsumeObservationsOrAcceptGaps) {
+  auto c=config();c.scan_lateral=true;
+  for(int k=0;k<6;++k) {
+    Evidence e(c);e.reset(epoch);
+    for(int64_t t=80000000;t<=now;t+=10000000) {
+      if(k==1&&t>200000000&&t<240000000)continue;
+      if(k==2&&t>=400000000)continue;
+      const double speed=k==3&&t==200000000?.01:0;
+      ASSERT_TRUE(e.add(names(),std::vector<double>(12,speed/.0275),t,base+t,t,base+t,epoch));
+    }
+    EXPECT_EQ(e.still_quiet(100000000,400000000,k==4?399000000:now,
+                            base+now+(k==5?200000000:0)),k==0);
+    if(k==0)EXPECT_EQ(e.qualify(motion(),now,base+now).kind,Observation::Rest);
+  }
+}
+#endif
+TEST(RestBalance, RepeatScanRequiresExactFitQuietForceAndRotation) {
+  for(int i=0;i<7;++i) {
+    auto c=config();c.scan_lateral=true;
+    Evidence e(c);e.reset(epoch);fill(e,i==5?.005:0.);
+    auto m=motion();m.exact_fit=i!=1;
+    m.quiet.mean=V3(0,0,9.8);m.quiet.duration=m.end-m.begin;
+    if(i==2)m.velocity.y()=.00001;
+    if(i==3)m.max_gyro=.001;
+    if(i==4)m.quiet.spread=.0002;
+    if(i==5)m.velocity.x()=.005;
+    if(i==6)m.geometry_valid=false;
+    auto o=e.qualify(m,now,base+now);
+    EXPECT_EQ(o.quiet.repeat_scan,i==0);
+    EXPECT_EQ(o.kind,i==6?Observation::Unavailable:(i==5?Observation::Forward:Observation::Rest));
+    if(i<5)EXPECT_DOUBLE_EQ(o.variance,c.rest_sigma*c.rest_sigma+m.sigma*m.sigma);
+  }
+}
+TEST(RestBalance, OnlyForceWeightChangesWithIndependentBlocks) {
+  auto c=config();c.scan_lateral=true;
+  Observation o;o.kind=Observation::Rest;o.variance=1.134e-6;
+  o.quiet.duration=273000000;o.quiet.mean=V3(0,0,9.8);
+  auto s=state();s.rot=M3::Identity();s.gravity=V3(0,0,-9.8);
+  s.ba=V3(.06049,-.01285,0);s.vel=V3::Zero();
+  auto repeat=s;
+  P24 p=P24::Identity()*1e-6;
+  auto p2=p;
+  ASSERT_TRUE(update(s,p,o,V3::Zero(),c));
+  o.quiet.repeat_scan=true;
+  ASSERT_TRUE(update(repeat,p2,o,V3::Zero(),c));
+  EXPECT_LT(imbalance(repeat,o.quiet.mean).norm(),imbalance(s,o.quiet.mean).norm());
+  EXPECT_TRUE(p.block(12,12,3,3).isApprox(p2.block(12,12,3,3)));
+  EXPECT_TRUE(p2.isApprox(p2.transpose()));
+  EXPECT_GE(Eigen::SelfAdjointEigenSolver<P24>(p2).eigenvalues().minCoeff(),0);
+}
+#endif
+TEST(RestBalance, RequiresCompleteQuietWindowAndSeparateRestEvidence) {
+  for(int k=0;k<12;++k) {
+    auto c=config();c.scan_lateral=k!=7;
+    if(k==8)c.imu_to_body.x()=.01;
+    auto m=motion();std::deque<InertialSample> history;
+    for(int64_t t=m.begin+1000000;t<=m.end;t+=1000000) {
+      if((k==1&&t==m.end)||(k==2&&t==200000000)) continue;
+      InertialSample sample{t,0,V3(0,0,9.8)};
+      if(t==200000000) {
+        if(k==3)sample.acceleration.x()=-9.8;
+        if(k==4)sample.acceleration.z()=NAN;
+        if(k==5)sample.gyro=.01;
+        if(k==6)sample.stamp+=1;
+      }
+      history.push_back(sample);
+    }
+    m.quiet=quiet_interval(history,m.begin,m.end,c);
+    Evidence e(c);e.reset(epoch);fill(e);
+    if(k==9)m.velocity.y()=.015;
+    if(k==10)m.max_gyro=.01;
+    auto o=e.qualify(m,now+(k==11?200000000:0),base+now);
+    EXPECT_EQ(o.quiet.duration!=0,k==0)<<k;
+    if(k==0)EXPECT_NEAR(o.quiet.mean.z(),9.8,1e-12);
+  }
+}
+TEST(RestBalance, ManifoldDerivativeAndStationaryRegrowth) {
+  auto s=state();s.gravity=V3(.03,-.02,-9.8);
+  const V3 mean(0,0,9.8);
+  H24 numerical;
+  for(int i=0;i<24;++i) {
+    Eigen::Matrix<double,24,1> d=Eigen::Matrix<double,24,1>::Zero();d(i)=1e-6;
+    auto plus=s,minus=s;plus.boxplus(d);d(i)=-1e-6;minus.boxplus(d);
+    numerical.col(i)=(imbalance(plus,mean)-imbalance(minus,mean))/2e-6;
+  }
+  EXPECT_TRUE(balance_jacobian(s).isApprox(numerical,1e-8));
+  s.rot=Eigen::AngleAxisd(-.0082,V3::UnitY()).toRotationMatrix();
+  s.gravity=V3(0,0,-9.8);s.ba=V3::Zero();s.vel=V3(-.05546,.00157,-.01265);
+  auto c=config();c.scan_lateral=true;
+  Observation o;o.kind=Observation::Rest;o.variance=1.134e-6;
+  o.quiet.duration=273000000;o.quiet.mean=mean;
+  const double before=imbalance(s,mean).norm();
+  P24 p=P24::Identity()*.001;
+  ASSERT_TRUE(update(s,p,o,V3::Zero(),c));
+  EXPECT_LT(imbalance(s,mean).norm()*.273,.001);
+  EXPECT_GT(before*.273,.01);
+  EXPECT_GT(s.vel.norm(),0);EXPECT_LT(s.vel.norm(),.01);
+  EXPECT_GE(Eigen::SelfAdjointEigenSolver<P24>(p).eigenvalues().minCoeff(),0);
+  o.kind=Observation::Forward;
+  EXPECT_FALSE(update(s,p,o,V3::Zero(),c));
+}
+#endif
 #endif
 TEST(WheelFilter, RestUpdatesStateCovarianceAndCoupledBias) {
   auto s=state();P24 l=P24::Identity()*.03;l(18,12)=.005;P24 p=l*l.transpose();

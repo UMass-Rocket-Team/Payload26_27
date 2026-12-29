@@ -1,0 +1,78 @@
+--- a/include/rover_wheel_measurement.hpp
++++ b/include/rover_wheel_measurement.hpp
+@@ -57,7 +57,9 @@
+ };
+ #define ROVER_HAS_REST_BALANCE 1
+ struct InertialSample {int64_t stamp; double gyro; V3 acceleration;};
++#define ROVER_HAS_REPEAT_SCAN_BALANCE 1
+ struct RestWindow {
++  bool repeat_scan=false;
+   V3 mean=V3::Zero();
+   int64_t duration=0;
+   double spread=0;
+@@ -85,6 +87,7 @@
+   return w;
+ }
+ struct Motion {
++  bool exact_fit=false;
+   RestWindow quiet;
+   int64_t begin=0,end=0,receipt_begin=0,receipt_end=0,epoch=0;
+   V3 velocity=V3::Zero();  // independent registration, body at interval end
+@@ -183,7 +186,15 @@
+       o.lateral=m.velocity.y();
+     }
+     if(c_.scan_lateral && rest && c_.imu_to_body.isZero(0) &&
+-       m.quiet.duration==m.end-m.begin) o.quiet=m.quiet;
++       m.quiet.duration==m.end-m.begin) {
++      o.quiet=m.quiet;
++      // No resolved scan displacement AND no fit residual. Bound the
++      // gravity direction change over this dwell using measured rotation.
++      const double dt=double(o.quiet.duration)*1e-9;
++      const double sweep=o.quiet.mean.norm()*m.max_gyro*dt*dt;
++      o.quiet.repeat_scan=m.exact_fit && m.velocity.isZero(0) &&
++        o.quiet.spread+sweep<=c_.rest_speed;
++    }
+     o.reason=rest?"qualified rest":"qualified forward";
+     return o;
+   }
+@@ -246,8 +257,12 @@
+   Eigen::MatrixXd noise=Eigen::MatrixXd::Identity(n,n)*o.variance/(1-c.prior_weight);
+   // Velocity change over the dwell has two uncertain endpoints. Use the
+   // sum of their standard deviations and include observed force variation.
++  // On the noise-free simulated profile, if registration repeats exactly
++  // and force and rotation are quiet, use the static endpoint bound for
++  // *change* in speed. Absolute velocity retains the full rest variance.
++  const double endpoint_variance=o.quiet.repeat_scan ? c.rest_speed*c.rest_speed : o.variance;
+   if(balance) noise.bottomRightCorner(3,3).diagonal().setConstant(
+-      (4*o.variance+o.quiet.spread*o.quiet.spread)/(1-c.prior_weight));
++      (4*endpoint_variance+o.quiet.spread*o.quiet.spread)/(1-c.prior_weight));
+   Eigen::MatrixXd innovation=h*prior*h.transpose()+noise;
+   Eigen::LDLT<Eigen::MatrixXd> solve(innovation);
+   if(solve.info()!=Eigen::Success||!solve.isPositive()) return false;
+--- a/src/rover_wheel_runtime.cpp
++++ b/src/rover_wheel_runtime.cpp
+@@ -85,7 +85,7 @@
+   p.scheduling<<"event,phase,start_ns,end_ns,cpu_ns,ros_ns\n";
+   if(!p.imu_log||!p.events||!p.geometry) throw std::invalid_argument("cannot open validation logs");
+   p.imu_log<<"event,stamp_ns,receipt_ns,processing_ns,ros_ns,queue,state_time,dt\n";
+-  p.events<<"event,stamp_ns,reason,kind,speed,variance,before_x,before_y,before_z,after_x,after_y,after_z,has_lateral,lateral_mps,balance_ns,spread_mps,ax,ay,az,pre_ax,pre_ay,pre_az,post_ax,post_ay,post_az\n";
++  p.events<<"event,stamp_ns,reason,kind,speed,variance,before_x,before_y,before_z,after_x,after_y,after_z,has_lateral,lateral_mps,balance_ns,spread_mps,ax,ay,az,pre_ax,pre_ay,pre_az,post_ax,post_ay,post_az,repeat_scan\n";
+   p.geometry<<"begin_ns,end_ns,receipt_begin_ns,receipt_end_ns,points,normals,expanded_normals,matches,condition,rms,sigma_m,valid\n";
+   p.imu_log<<std::setprecision(17);p.events<<std::setprecision(17);p.geometry<<std::setprecision(17);
+   p.lidar_frame=p.param<std::string>("lidar_frame","lidar_link");
+@@ -327,6 +327,7 @@
+   V3 displacement=fit.transform.translation()+(fit.transform.linear()-M3::Identity())*lidar_to_body;
+   motion.velocity=p.c.body_from_imu*p.imu_from_lidar*fit.transform.linear().transpose()*displacement/dt;
+   motion.sigma=fit.sigma_m/dt;
++  motion.exact_fit=fit.valid && fit.rms==0 && fit.transform.matrix().isIdentity(0);
+   motion.geometry_valid=fit.valid&&t-p.scan_stamp<=p.c.max_window_ns&&p.gyro_last>=t&&!p.gyro_history.empty()&&p.gyro_history.front().stamp<=motion.begin;
+   p.events<<"registration,"<<t<<','<<(fit.valid?"valid":"unavailable")<<",0,"<<motion.velocity.norm()<<','
+           <<motion.sigma<<','<<fit.matches<<','<<fit.rms<<','<<fit.condition<<",0,0,0\n";
+@@ -348,6 +349,6 @@
+     <<','<<o.quiet.duration<<','<<o.quiet.spread;
+   for(const auto &v:{o.quiet.mean,o.imbalance_before,o.imbalance_after})
+     p.events<<','<<v.x()<<','<<v.y()<<','<<v.z();
+-  p.events<<'\n';
++  p.events<<','<<o.quiet.repeat_scan<<'\n';
+ }
+ } // namespace rover_wheel

@@ -1,5 +1,56 @@
 # Component D — continue until the first lane passes
 
+**Current checkpoint, December 28, 2026.** The [feedback and repeatability report](navigation_component_d_feedback_report.md)
+records the disarmed timing comparison and fresh qualifications. The
+latest lane stayed inside the feedback limit but Nav2 aborted near the
+goal. All three full scores failed. Component D remains partial. See
+the [current handoff](navigation_component_d_clock_delivery_handoff.md)
+for the proposed controller change. Paused before further driving.
+
+**Earlier checkpoint, December 28.** The [first lane passed all scores](navigation_component_d_prototype_report.md)
+and the confirmation reached the target and stopped. Its subsequent
+feedback gap tripped the freshness guard and failed all three full scores.
+See the [current handoff](navigation_component_d_clock_delivery_handoff.md)
+before resuming. Pause before further driving. D remains partial.
+
+**Earlier prototype checkpoint.** The approved
+J-based R/v4 prototype passed fresh stationary qualification but the
+first lane stopped at 0.938 m after a 7 ms lead. All three scores failed.
+The second drive was conditional on a pass and did not run. The
+[prototype report](navigation_component_d_prototype_report.md) contains
+the measurements, exact commands and pending decision. The earlier
+resume message below is historical. Defer further LiDAR investigation.
+
+**Earlier December 28 checkpoint.** The continuous repair
+authorization below reached a selector policy boundary. Read the
+[current handoff](navigation_component_d_clock_delivery_handoff.md)
+and [full repair report](navigation_component_d_lane_repair_report.md)
+before any new work. The historical resume message below does not
+authorize wider timing eligibility or another unchanged lane.
+
+The [full filter trace](navigation_component_d_filter_trace.md) now
+separates prediction, scan and rest corrections for M and Y. The scan
+updates changed tilt and pitch gyro bias even while the physical rover
+remained level. In Y the next prediction after the first post-travel
+rest update crossed the speed limit. All three gyro gap reconstructions
+reproduced the late outcome on both recordings. See the report for
+point-level evidence and reconstruction limits.
+
+The earlier [stop and restart replay](navigation_component_d_rest_velocity.md)
+reduced drift in a simplified model. A separate check starting from actual
+incoming velocities left 50 above-limit results across 147 rest updates.
+Keep tilt compensation. Missing gyro samples limit the saved-data evidence.
+
+The [offline gravity and rest experiment](navigation_component_d_rest_evidence.md)
+compares acceleration magnitude, raw scan repeats, the recorded rest
+decisions and heading-only integration. Magnitude alone mistook every
+steady cruise window for quiet motion. A local measured gravity vector
+was then tested in the [measured baseline replay](navigation_component_d_gravity_baseline.md).
+Relearning stopped drift from a changed constant tilt but left the
+accumulated velocity error. The remaining acceleration logged after
+Y's rest correction predicted the next speed-limit crossing. Neither
+experiment changed runtime behavior or approval boundaries.
+
 Use this in the existing paused goal chat. The user's message at the end
 authorizes the work when sent. It supersedes the earlier single-attempt
 and offline-only boundaries for this repair. The goal is a working fix

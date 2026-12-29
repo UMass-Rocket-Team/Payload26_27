@@ -18,7 +18,7 @@ import rclpy
 from rclpy.clock import Clock, ClockChange, ClockType, JumpThreshold
 from rclpy.duration import Duration
 from rclpy.node import Node
-from rclpy.executors import ExternalShutdownException
+from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.parameter import Parameter, parameter_value_to_python
 from rclpy.signals import SignalHandlerOptions
 from std_msgs.msg import String
@@ -29,6 +29,49 @@ from rover_navigation.authority import AuthorityError, Command, CommandAuthority
 from rover_navigation import authority
 from rover_navigation.reference import Evidence
 from rover_navigation.reference_ros import load_config, rigid, stamp_ns
+
+
+class PrototypeExecutor(SingleThreadedExecutor):
+    """Give an already queued Jazzy /clock update priority over a track take."""
+
+    def __init__(self, selector):
+        super().__init__(context=selector.context)
+        self.selector = selector
+
+    def _take_subscription(self, sub):
+        # A wait set is a snapshot. A tick can arrive after wait() returned.
+        # Use the same depth-one subscription and TimeSource callback as Jazzy.
+        # One nonblocking take, before taking the command. No polling, second
+        # clock or parallel callbacks.
+        node = self.selector
+        if sub is node.track_input and node.core.pending_track is None:
+            clock = node._time_source._clock_sub
+            if clock is not None:
+                with clock.handle:
+                    sample = clock.handle.take_message(clock.msg_type, clock.raw)
+                if sample is not None:
+                    before = node.get_clock().now().nanoseconds
+                    clock.callback(sample[0])
+                    after = node.get_clock().now().nanoseconds
+                    node.record('priority_clock', before_ns=before, ros_ns=after)
+                    if after < before:
+                        node.core.revoke('clock rewind', time.monotonic_ns())
+                        node.zero()
+        execute = super()._take_subscription(sub)
+        pending = node.core.pending_track
+        if execute is None or pending is None or sub is not node._time_source._clock_sub:
+            return execute
+
+        async def apply_and_confirm():
+            # TimeSource has released the clock lock when its callback returns.
+            # Avoid another wait-set round trip. The normal confirmation checks
+            # the slot, clock, authority and deadline again before publishing.
+            await execute()
+            if node.notified is pending:
+                node.record('inline_confirm', receipt=pending.receipt)
+                node.confirm()
+
+        return apply_and_confirm
 
 
 class SelectorNode(Node):
@@ -43,9 +86,12 @@ class SelectorNode(Node):
         if reference.body_frame != cnc['body_frame']:
             raise ValueError('selector and shared gateway body frames differ')
         wait = self.declare_parameter('experimental_track_clock_wait', False).value
+        two = self.declare_parameter('experimental_two_tick_wait', False).value
+        self.prototype_executor = two
         if wait and not self.get_parameter('use_sim_time').value:
             raise ValueError('track clock wait requires simulation time')
-        self.core = CommandAuthority(reference, cnc['source_timeout_sec'], track_clock_wait=wait)
+        self.core = CommandAuthority(reference, cnc['source_timeout_sec'], track_clock_wait=wait,
+                                     two_tick_wait=two)
         self.trace = []
         self.wait_timer = None
         self.notified = self.invalidated = None
@@ -60,7 +106,7 @@ class SelectorNode(Node):
             self.trace_root = os.environ.get('D_SELECTOR_TIMING_ROOT')
             if self.trace_root:
                 files = [Path(__file__).resolve(), Path(authority.__file__).resolve()]
-                identity = dict(pid=os.getpid(), enabled=wait,
+                identity = dict(pid=os.getpid(), enabled=wait, two_tick_wait=two,
                     files={str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in files})
                 with (Path(self.trace_root)/'selector-identity.json').open('x') as f:
                     json.dump(identity, f, indent=2)
@@ -70,6 +116,8 @@ class SelectorNode(Node):
         for source in ('manual', 'scripted', 'track', 'spin'):
             self.inputs.append(self.create_subscription(TwistStamped, '/navigation/input/' + source,
                 lambda msg, source=source: self.receive(source, msg), 1))
+            if source == 'track':
+                self.track_input = self.inputs[-1]
         self.create_service(SetParametersAtomically, '/navigation/authority', self.control)
         self.odoms, self.transforms = {}, {}
         self.create_subscription(Odometry, '/odom', self.odometry, 50)
@@ -90,6 +138,10 @@ class SelectorNode(Node):
         # Jazzy holds the clock during the hook. Read now() only after returning.
         pending = self.core.pending_track
         if pending is None:
+            if self.trace_root:
+                # Observe dispatch even when a future command was rejected
+                # outright. No second clock read, wakeup or authority change.
+                self.record('clock_delta', delta_ns=jump.delta.nanoseconds)
             return
         if jump.delta.nanoseconds < 0 or jump.clock_change != ClockChange.ROS_TIME_NO_CHANGE:
             self.invalidated = pending
@@ -321,8 +373,9 @@ def main():
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     signal.signal(signal.SIGTERM, stop)
     node = SelectorNode()
+    executor = PrototypeExecutor(node) if node.prototype_executor else None
     try:
-        rclpy.spin(node)
+        rclpy.spin(node, executor=executor)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
@@ -331,6 +384,8 @@ def main():
         node.core.revoke('shutdown', time.monotonic_ns())
         if node.context.ok():
             node.zero()
+        if executor is not None:
+            executor.shutdown()
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

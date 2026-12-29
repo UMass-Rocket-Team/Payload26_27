@@ -1,0 +1,191 @@
+--- a/include/rover_wheel_measurement.hpp
++++ b/include/rover_wheel_measurement.hpp
+@@ -55,7 +55,37 @@
+   int64_t stamp=0, receipt=0, epoch=0;
+   double forward=0, yaw=0, max_wheel=0;
+ };
++#define ROVER_HAS_REST_BALANCE 1
++struct InertialSample {int64_t stamp; double gyro; V3 acceleration;};
++struct RestWindow {
++  V3 mean=V3::Zero();
++  int64_t duration=0;
++  double spread=0;
++};
++inline RestWindow quiet_interval(const std::deque<InertialSample> &history,
++                                 int64_t begin,int64_t end,const Config &c) {
++  // This isolated profile samples at exactly 1 kHz. Adjacent windows share
++  // the time boundary, never an acceleration sample.
++  if(begin<=0||end-begin<c.window_ns||end-begin>c.max_window_ns) return {};
++  RestWindow w;
++  V3 low=V3::Constant(1e100),high=-low;
++  int64_t previous=begin;
++  for(const auto &s:history) if(s.stamp>begin&&s.stamp<=end) {
++    if(s.stamp-previous!=1000000||!s.acceleration.allFinite()||
++       !std::isfinite(s.gyro)||s.gyro>c.rest_gyro) return {};
++    previous=s.stamp;
++    low=low.cwiseMin(s.acceleration);high=high.cwiseMax(s.acceleration);
++    w.mean+=s.acceleration;
++  }
++  if(previous!=end) return {};
++  w.duration=end-begin;
++  w.mean/=double(w.duration/1000000);
++  w.spread=(high-low).norm()*double(w.duration)*1e-9;
++  if(!w.mean.allFinite()||!std::isfinite(w.spread)||w.spread>c.rest_sigma) return {};
++  return w;
++}
+ struct Motion {
++  RestWindow quiet;
+   int64_t begin=0,end=0,receipt_begin=0,receipt_end=0,epoch=0;
+   V3 velocity=V3::Zero();  // independent registration, body at interval end
+   double sigma=0, max_gyro=0;
+@@ -68,6 +98,8 @@
+   // Only a separately qualified, signed scan measurement can supply this axis.
+   bool has_lateral=false;
+   double lateral=0;
++  RestWindow quiet;
++  V3 imbalance_before=V3::Zero(),imbalance_after=V3::Zero();
+   std::string reason="unavailable";
+ };
+ class Evidence {
+@@ -150,6 +182,8 @@
+       o.has_lateral=true;
+       o.lateral=m.velocity.y();
+     }
++    if(c_.scan_lateral && rest && c_.imu_to_body.isZero(0) &&
++       m.quiet.duration==m.end-m.begin) o.quiet=m.quiet;
+     o.reason=rest?"qualified rest":"qualified forward";
+     return o;
+   }
+@@ -167,6 +201,18 @@
+   h.template block<3,3>(0,3)=c.body_from_imu*hat(r.transpose()*s.vel);
+   h.template block<3,3>(0,12)=c.body_from_imu*r.transpose();
+   h.template block<3,3>(0,15)=c.body_from_imu*hat(c.imu_to_body);return h;
++}
++// Mean specific force in IMU coordinates must balance gravity at rest.
++// Only the combination of tilt, gravity and bias is observed.
++template<class State> inline V3 imbalance(const State &s,const V3 &mean) {
++  return mean-s.ba+s.rot.normalized().toRotationMatrix().transpose()*s.gravity;
++}
++template<class State> inline H24 balance_jacobian(const State &s) {
++  H24 h=H24::Zero();const M3 rt=s.rot.normalized().toRotationMatrix().transpose();
++  h.block<3,3>(0,3)=hat(rt*s.gravity);
++  h.block<3,3>(0,18)=-M3::Identity();
++  h.block<3,3>(0,21)=rt;
++  return h;
+ }
+ // Covariance intersection handles unknown prior/observation correlation. The
+ // sensor marginal uncertainty must still be qualified; CI cannot make slip valid.
+@@ -177,14 +223,31 @@
+   if(pe.info()!=Eigen::Success||pe.eigenvalues().minCoeff()<-1e-10) return false;
+   if(o.has_lateral && (!c.scan_lateral || o.kind!=Observation::Forward ||
+      !std::isfinite(o.lateral) || std::abs(o.lateral)>c.disagreement)) return false;
+-  const int n=o.kind==Observation::Rest?3:(o.has_lateral?2:1);
+-  Eigen::MatrixXd h=jacobian(state,c).topRows(n);
+-  Eigen::VectorXd residual=-predicted(state,gyro,c).head(n);
++  const bool balance=o.quiet.duration!=0;
++  if(balance && (!c.scan_lateral||o.kind!=Observation::Rest||!c.imu_to_body.isZero(0)||
++     o.quiet.duration<c.window_ns||o.quiet.duration>c.max_window_ns||
++     !o.quiet.mean.allFinite()||!std::isfinite(o.quiet.spread)||
++     o.quiet.spread<0||o.quiet.spread>c.rest_sigma)) return false;
++  const int axes=o.kind==Observation::Rest?3:(o.has_lateral?2:1);
++  const int n=axes+(balance?3:0);
++  Eigen::MatrixXd h(n,24);
++  Eigen::VectorXd residual(n);
++  h.topRows(axes)=jacobian(state,c).topRows(axes);
++  residual.head(axes)=-predicted(state,gyro,c).head(axes);
++  if(balance) {
++    const double dt=double(o.quiet.duration)*1e-9;
++    h.bottomRows(3)=dt*balance_jacobian(state);
++    residual.tail(3)=-dt*imbalance(state,o.quiet.mean);
++  }
+   if(o.kind==Observation::Forward) residual[0]+=o.speed;
+   if(o.has_lateral) residual[1]+=o.lateral;
+   if(!residual.allFinite()||residual.norm()>.25) return false;
+   P24 prior=p/c.prior_weight;
+   Eigen::MatrixXd noise=Eigen::MatrixXd::Identity(n,n)*o.variance/(1-c.prior_weight);
++  // Velocity change over the dwell has two uncertain endpoints. Use the
++  // sum of their standard deviations and include observed force variation.
++  if(balance) noise.bottomRightCorner(3,3).diagonal().setConstant(
++      (4*o.variance+o.quiet.spread*o.quiet.spread)/(1-c.prior_weight));
+   Eigen::MatrixXd innovation=h*prior*h.transpose()+noise;
+   Eigen::LDLT<Eigen::MatrixXd> solve(innovation);
+   if(solve.info()!=Eigen::Success||!solve.isPositive()) return false;
+--- a/src/rover_wheel_runtime.cpp
++++ b/src/rover_wheel_runtime.cpp
+@@ -42,7 +42,7 @@
+   size_t filter_peak=0;
+   int64_t scan_stamp=0,scan_receipt=0,last_scan=0,epoch=0,gyro_last=0;
+   V3 previous_gyro=V3::Zero();double max_gyro=0;
+-  std::deque<std::pair<int64_t,double>> gyro_history;
++  std::deque<InertialSample> gyro_history;
+   Cloud::Ptr anchor;
+   struct ScanReceipt {sensor_msgs::msg::PointCloud2::SharedPtr msg;int64_t receipt;};
+   struct WheelReceipt {sensor_msgs::msg::JointState::SharedPtr msg;int64_t receipt;};
+@@ -85,7 +85,7 @@
+   p.scheduling<<"event,phase,start_ns,end_ns,cpu_ns,ros_ns\n";
+   if(!p.imu_log||!p.events||!p.geometry) throw std::invalid_argument("cannot open validation logs");
+   p.imu_log<<"event,stamp_ns,receipt_ns,processing_ns,ros_ns,queue,state_time,dt\n";
+-  p.events<<"event,stamp_ns,reason,kind,speed,variance,before_x,before_y,before_z,after_x,after_y,after_z,has_lateral,lateral_mps\n";
++  p.events<<"event,stamp_ns,reason,kind,speed,variance,before_x,before_y,before_z,after_x,after_y,after_z,has_lateral,lateral_mps,balance_ns,spread_mps,ax,ay,az,pre_ax,pre_ay,pre_az,post_ax,post_ay,post_az\n";
+   p.geometry<<"begin_ns,end_ns,receipt_begin_ns,receipt_end_ns,points,normals,expanded_normals,matches,condition,rms,sigma_m,valid\n";
+   p.imu_log<<std::setprecision(17);p.events<<std::setprecision(17);p.geometry<<std::setprecision(17);
+   p.lidar_frame=p.param<std::string>("lidar_frame","lidar_link");
+@@ -200,7 +200,8 @@
+     if(p.enabled){
+       V3 gyro(r.msg->angular_velocity.x,r.msg->angular_velocity.y,r.msg->angular_velocity.z);
+       p.max_gyro=std::max(p.max_gyro,gyro.norm());p.previous_gyro=gyro;p.gyro_last=t;
+-      p.gyro_history.push_back({t,gyro.norm()});
++      const auto &a=r.msg->linear_acceleration;
++      p.gyro_history.push_back({t,gyro.norm(),V3(a.x,a.y,a.z)});
+       while(p.gyro_history.size()>1024)p.gyro_history.pop_front();
+     }
+     if(p.healthy)out.push_back(r.msg);
+@@ -315,7 +316,8 @@
+   if(t-p.scan_stamp<p.c.window_ns)return;
+   Motion motion;motion.begin=p.scan_stamp;motion.end=t;motion.receipt_begin=p.scan_receipt;
+   motion.receipt_end=receipt;motion.epoch=p.epoch;motion.max_gyro=0;
+-  for(const auto &g:p.gyro_history)if(g.first>=motion.begin&&g.first<=motion.end)motion.max_gyro=std::max(motion.max_gyro,g.second);
++  for(const auto &g:p.gyro_history)if(g.stamp>=motion.begin&&g.stamp<=motion.end)motion.max_gyro=std::max(motion.max_gyro,g.gyro);
++  if(p.c.scan_lateral)motion.quiet=quiet_interval(p.gyro_history,motion.begin,t,p.c);
+   auto fit=register_scans(p.anchor,cloud);
+   p.geometry<<p.scan_stamp<<','<<t<<','<<p.scan_receipt<<','<<receipt<<','<<cloud->size()<<','
+             <<fit.normals<<','<<fit.expanded_normals<<','<<fit.matches<<','<<fit.condition<<','<<fit.rms<<','<<fit.sigma_m<<','<<fit.valid<<'\n';
+@@ -325,7 +327,7 @@
+   V3 displacement=fit.transform.translation()+(fit.transform.linear()-M3::Identity())*lidar_to_body;
+   motion.velocity=p.c.body_from_imu*p.imu_from_lidar*fit.transform.linear().transpose()*displacement/dt;
+   motion.sigma=fit.sigma_m/dt;
+-  motion.geometry_valid=fit.valid&&t-p.scan_stamp<=p.c.max_window_ns&&p.gyro_last>=t&&!p.gyro_history.empty()&&p.gyro_history.front().first<=motion.begin;
++  motion.geometry_valid=fit.valid&&t-p.scan_stamp<=p.c.max_window_ns&&p.gyro_last>=t&&!p.gyro_history.empty()&&p.gyro_history.front().stamp<=motion.begin;
+   p.events<<"registration,"<<t<<','<<(fit.valid?"valid":"unavailable")<<",0,"<<motion.velocity.norm()<<','
+           <<motion.sigma<<','<<fit.matches<<','<<fit.rms<<','<<fit.condition<<",0,0,0\n";
+   if(p.motions.size()>=8){p.motion_reset();return;}
+@@ -342,6 +344,10 @@
+ }
+ void Runtime::result(const Observation &o,bool applied,const V3 &before,const V3 &after) {
+   auto &p=*impl_;p.events<<"update,"<<o.stamp<<','<<(applied?o.reason:"filter correction rejected")<<','<<o.kind<<','
+-    <<o.speed<<','<<o.variance<<','<<before.x()<<','<<before.y()<<','<<before.z()<<','<<after.x()<<','<<after.y()<<','<<after.z()<<','<<o.has_lateral<<','<<o.lateral<<'\n';
++    <<o.speed<<','<<o.variance<<','<<before.x()<<','<<before.y()<<','<<before.z()<<','<<after.x()<<','<<after.y()<<','<<after.z()<<','<<o.has_lateral<<','<<o.lateral
++    <<','<<o.quiet.duration<<','<<o.quiet.spread;
++  for(const auto &v:{o.quiet.mean,o.imbalance_before,o.imbalance_after})
++    p.events<<','<<v.x()<<','<<v.y()<<','<<v.z();
++  p.events<<'\n';
+ }
+ } // namespace rover_wheel
+--- a/src/laserMapping.cpp
++++ b/src/laserMapping.cpp
+@@ -1288,9 +1288,15 @@
+                             state_input candidate = kf_input.x_;
+                             auto covariance = kf_input.get_P();
+                             Eigen::Vector3d before = candidate.vel;
++                            if (observation.quiet.duration) {
++                                observation.quiet.mean *= G_m_s2 / acc_norm;
++                                observation.imbalance_before = rover_wheel::imbalance(candidate, observation.quiet.mean);
++                            }
+                             const bool applied = rover_wheel::update(candidate, covariance, observation,
+                                 Eigen::Vector3d(input_in.gyro), rover_validation->config());
+                             if (applied) { kf_input.change_x(candidate); kf_input.change_P(covariance); }
++                            if (observation.quiet.duration)
++                                observation.imbalance_after = rover_wheel::imbalance(kf_input.x_, observation.quiet.mean);
+                             rover_validation->result(observation, applied, before, kf_input.x_.vel);
+                         }
+                         rover_validation->stage(4);

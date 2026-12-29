@@ -1,8 +1,177 @@
 # Navigation D: fresh-agent handoff for clock delivery remediation
 
-## Latest checkpoint — isolated lateral scan velocity candidate
+[Start here in a fresh session](navigation_component_d_fresh_agent_handoff.md) for the current decision, workspace and read-only checks.
 
-December 26, 2026, Eastern time. **In progress. Goal incomplete.** Follow
+**December 28, 2026.** The [approved goal-entry experiment](navigation_component_d_feedback_report.md#goal-entry-experiment)
+loaded in Nav2. Five batches stopped at stationary qualification.
+No new lane or turn ran. See the [current handoff](navigation_component_d_fresh_agent_handoff.md)
+for the pending CPU placement decision.
+
+## Earlier checkpoint — feedback in time, Nav2 progress fault
+
+December 28, 2026. **Paused for review before a new approach policy.
+Component D remains partial.** See the [measurements and trial history](navigation_component_d_feedback_report.md)
+and [reproduction commands](navigation_component_d_prototype_report.md#reproduction).
+The latest root is `Rover/artifacts/navigation/d-prototype-20261228T205933Z`.
+Use its sibling `-lane1` for the full drive. Preserve all earlier evidence.
+
+The disarmed comparison separated Gazebo steps, estimator DDS writes,
+body odometry and callback timing. It found both upstream delays and
+a recorder pause. Earlier first lanes on two setups passed but neither
+confirmation passed. The latest opt-in configuration isolates clock
+and control on CPU 2, puts R/v4 on CPU 3 and defers full recorder garbage
+collection. It retains the four loopback profiles, 0.65× world, 1 ms
+steps, 18 cm approach, two-tick wait below 2 ms and the approved
+post-success settling limit. Production defaults remain unchanged.
+
+All 216 navigation and 53 estimator tests passed. Three fresh disarmed
+windows passed both scores. Preflight verified 175 identities and
+live transports before motion. All 25,234 lane IMUs matched. No early
+command arrived. The full validation window peaked at 243.05 ms from
+the previous receipt to the next usable pose. No persistent cure is
+established. Nav2 aborted with error 105. The rover stopped 42.18 mm
+from the goal. All 46 in-tolerance pre-result estimated planar speeds
+exceeded 10 mm/s. Three late estimates also exceeded that threshold.
+The six-second fault observation and physical rest were recorded.
+**Original FAIL, qualified FAIL, prototype FAIL.** No accepted dwell,
+confirmation on this setup, turns or full route.
+
+The [pending decision](navigation_component_d_feedback_report.md#decision-for-review)
+is whether to command zero upon entering position and heading tolerance
+while keeping Nav2's existing stopped check active. This is a new
+prototype command policy. No permission to weaken a limit is needed
+or requested. After review require new qualification, two complete
+same-configuration lane passes, individual left and right tests, then
+a separate obstacle-free route. Keep all failed runs.
+
+## Earlier checkpoint — first lane passed, confirmation fault after stop
+
+December 28, 2026. **Paused for review before further driving. Component D
+partial.** Read the [final results, recordings and reproduction commands](navigation_component_d_prototype_report.md).
+The latest user direction prioritized a working Gazebo demonstration and
+allowed poor accuracy. Production defaults and all freshness and authority
+limits remain unchanged. The original strict full scores still apply.
+
+Use `Rover/artifacts/navigation/d-prototype-20261228T161058Z` as the
+evidence root. Its `-lane1` and `-lane2` siblings used the same qualified
+R/v4, four profiles, 0.65× test-world pacing and isolated overlay. The
+named lifecycle GetState probes succeeded. The selector now takes one
+available clock update before taking a track message. Both preflights
+verified 172 identities, three complete disarmed passes and all four
+live transports. All 199 navigation and 53 estimator tests passed.
+
+Both 2.4 m translations finished and the rover was physically stationary
+throughout both acknowledged dwells. Errors at stop were 14 and 25 mm.
+One 1 ms lead per run was held and released unchanged after 0.470 and
+0.889 ms respectively. The first run passed both original scorers and
+the prototype. The confirmation failed all three. Four seconds after
+the verified stop a 438.669 ms odometry receipt gap exceeded the 300 ms
+budget. The extra fault revoke failed timing while already disarmed.
+The summary's COMPLETE snapshot precedes this FAULT. Do not infer a
+full confirmation pass from successful motion. Review `-lane2/stop-review.json`,
+`first-lane/states.json`, `controls.json` and `scheduling.csv`.
+
+The first lane and its one confirmation are exhausted. The remaining
+problem is feedback delivery during the post-stop observation. The next
+proposed check is a disarmed comparison of native step timing, estimator
+publication and harness receipt on this exact setup. No further driving,
+turns, route expansion or default adoption at this checkpoint.
+
+## Earlier checkpoint — prototype stopped on a seven-tick lead
+
+December 28, 2026. **Paused for review. Goal incomplete. Component D partial.**
+Read the [prototype report and reproduction commands](navigation_component_d_prototype_report.md).
+The user approved a one-or-two-tick wait with the original strict deadline
+below 2 ms and a 15 mm/s estimated limit only during acknowledged
+post-success settling on the single lane. Both are implemented, default
+off. These approvals supersede the older pending two-tick decision.
+Further LiDAR root-cause work is deferred.
+
+The J-based R/v4 overlay passed the three fresh disarmed windows, 168
+preflight identities and live transport checks. The original 2.4 m lane
+stopped at 0.938 m. One command led local time by 7 ms. It was rejected
+without waiting. Local confirmation arrived 4.277 ms after receipt.
+Both original scorers and the separate prototype score failed. Cancellation
+was acknowledged. Physical and estimated late stops passed. There was
+no successful FollowPath dwell and no confirmation drive. All recordings
+are preserved. The logs and original stopped container state were restored.
+
+Review the proposed disarmed clock-dispatch investigation before further
+changes. No wider timing policy, repeated lane, turns, full route or default
+adoption is authorized. Keep prior evidence below as history.
+
+## Previous checkpoint — two-tick selector rejection reproduced
+
+December 28 offline follow-up. The [full filter trace](navigation_component_d_filter_trace.md)
+reproduced Y's one high late speed and M's zero high late speeds under
+three reconstructions of missing gyro samples. Scan corrections changed
+the estimated tilt and pitch gyro bias during travel on level ground.
+At 29.091 s in Y, IMU propagation alone had crossed the 10 mm/s limit
+before the next scan correction. See the report for the contributions
+by point range and the three missing pre-validation Y cloud files.
+No live estimator, selector, guard or score changed. The selector
+decision below still blocks further motion.
+
+The [stop and restart replay](navigation_component_d_rest_velocity.md)
+tested a weighted velocity correction at confirmed stops. With an added
+accelerometer offset, late readings above 10 mm/s fell from 224 of 274 to
+zero in a simplified model. Removing one confirmation per lane brought
+back one late failure on Y. Starting each correction from the real filter's
+incoming velocity still left 50 of 147 updates above the limit. The
+full tilt and restart test was synthetic because the gyro observer had
+gaps. No runtime repair or new qualification is claimed.
+
+The earlier [measured gravity baseline replay](navigation_component_d_gravity_baseline.md)
+reproduced the next speed-limit crossing after Y's first post-travel
+rest update to within 0.008 mm/s using the logged residual acceleration.
+Updating the baseline alone left accumulated speed error after a
+simulated pitch change. No runtime change or driving occurred. The
+selector policy decision below remains open.
+
+The initial [offline rest experiment](navigation_component_d_rest_evidence.md)
+found that 52 of 141 confirmed stationary lane updates still had estimated
+speed above 10 mm/s. Acceleration magnitude added no separation to the
+existing rest decisions. Heading-only integration helped on level ground
+and failed the incline and bias sensitivity checks. All original scores
+and review gates stand.
+
+December 26, 2026, Eastern time. **Paused for a policy decision. Goal
+incomplete. Component D PARTIAL.** See the
+[repair report](navigation_component_d_lane_repair_report.md) for the seven
+declared launches, qualification sets, original scores and reproduction
+commands. No more driving, turns, route validation, default changes or E/F/G.
+
+**R** is `Rover/artifacts/navigation/d-lane-repair-20261226T174457871537613Z/`.
+**M** and **Y** are its sibling directories ending in `-map-ci` and
+`-dispatch`. Both use R/v5, optional patches 0009–0013, all four original
+profiles, domain 219 and seed 42. M uses S/v2. Y uses a separately
+qualified read-only selector overlay at R/dispatch-overlay/install.
+Y/`stationary-control-score.json`, `stationary-aided-1-score.json` and
+`stationary-aided-2-score.json` passed. The Y preflight and its offline
+recheck matched 163 identities. The four live transport checks passed.
+
+M and Y stopped on two-tick future commands. **Both full scorers failed
+both lanes.** In Y a 1 ms lead was held and released unchanged after
+1.052004 ms. A later 2 ms lead was rejected immediately. Zero publication
+began 53.292 µs after receipt. The selector applied the needed stamp
+788.961 µs after receipt. Cancellation was acknowledged. The endpoint
+was 342.314 mm short of the target in Euclidean distance. One of 44 late
+estimated speeds was 10.845 mm/s. All 4,000 late physical samples were
+stopped. No proof of near-goal convergence exists for R/v5.
+
+**Decision requested.** Review an isolated, default-off experiment allowing
+exactly one or two 1 ms ticks of lead into the existing pending slot.
+Keep the strict elapsed deadline below 2 ms, full release-time checks,
+original receipt and command, and all revocation paths. This changes
+eligibility and has **not** been implemented. Clock catch-up alone cannot
+prove timely release. Test offline and with an isolated sink first. Any
+implementation change requires fresh qualification before a new lane.
+Retain the independent late-stop failure for investigation. Do not repeat
+M or Y unchanged. The original logs and stopped container were restored.
+
+## Earlier checkpoint — isolated lateral scan velocity candidate
+
+December 26, 2026, Eastern time. The initial investigation followed
 the [lane repair brief](navigation_component_d_lane_repair_handoff.md).
 The user authorized continuous repair through the original first lane
 only, with fresh qualification before motion and no unchanged retries.
@@ -14,7 +183,35 @@ absolute lateral motion at the five qualified forward updates. R/v2
 adds signed scan velocity only during qualified straight travel and
 confirms executor exit during teardown. See R/`baseline/`,
 `changes.json`, `pinned.json` and `stationary-protocol.json`.
-No turn, full route, default adoption or Components E/F/G.
+R/control and aided-1 passed both numerical scorers, but aided-1 lost
+the teardown revoke after a 255 ms callback gap. The status audit failed
+and the batch stopped. Neither recording qualifies the new procedure.
+The disarmed runner now confirms end status and performs the synchronous
+snapshot after the revoke exchange. It fails on teardown errors.
+
+**Q** is `Rover/artifacts/navigation/d-lane-repair-20261226T174457871537613Z-qualified/`.
+This fresh qualification uses R/v2, the same S/v2 selector, all four
+profiles and a revised audit. See Q/`procedure-changes.json` for the two
+runner identity changes. No turn, full route, default adoption or
+Components E/F/G.
+
+Q/control passed the original numerical score but lacked a complete
+process audit. The corrected audit passed a fresh set in F. Its only
+lane launch failed before motion on a controller configure reply timeout.
+Both scorers failed. U adds a read-only precondition and requires fresh
+qualification. See the [lane repair report](navigation_component_d_lane_repair_report.md)
+for artifact paths and failed recordings.
+
+U passed stationary qualification and failed before motion on GetState
+response loss. V switched the precondition to an independent lifecycle
+query, requalified and reached the goal. Both lane scorers failed when
+the tracker exceeded its three-second stop guard. Physical endpoint
+error was 3.397 mm. All late estimated speeds exceeded 10 mm/s.
+K adds optional patch 0011 to R/v3 to test measured specific-force
+balance during independently confirmed rest. Its aid-off control and
+both aided windows passed both scorers. Preflight checked 160 files.
+The [repair report](navigation_component_d_lane_repair_report.md)
+links each artifact root and records the remaining uncertainties.
 
 ## Earlier checkpoint — S/v2 released one early command, first lane failed
 

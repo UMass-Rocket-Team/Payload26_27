@@ -13,13 +13,14 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
+import sys
 import time
 import uuid
 import argparse
 
 from ament_index_python.packages import get_package_prefix
 from geometry_msgs.msg import TwistStamped
-from lifecycle_msgs.srv import ChangeState
+from lifecycle_msgs.srv import ChangeState, GetState
 from nav_msgs.msg import OccupancyGrid, Odometry
 import numpy as np
 import rclpy
@@ -43,6 +44,29 @@ from rover_navigation.route_config import load_route_config
 from rover_navigation.tracking import SegmentTracker
 
 
+def read_lifecycle_state(server):
+    """Independent, read-only probe. The parent enforces the total 10 s deadline."""
+    if server not in ('controller_server', 'behavior_server'):
+        raise ValueError(server)
+    rclpy.init(args=[])
+    node = rclpy.create_node('lane_readiness_probe', enable_rosout=False)
+    try:
+        client = node.create_client(GetState, NAMESPACE + '/' + server + '/get_state')
+        if not client.wait_for_service(timeout_sec=10):
+            raise TimeoutError('GetState unavailable')
+        # Allow the reply endpoint to match too. Never resend a request.
+        time.sleep(.2)
+        result = client.call_async(GetState.Request())
+        rclpy.spin_until_future_complete(node, result, timeout_sec=10)
+        if not result.done():
+            raise TimeoutError('GetState reply missing')
+        state = result.result().current_state
+        print(f'{state.label} [{state.id}]')
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
 class SimRig(AuthorityRig):
     def __init__(self, folder):
         self.folder = folder.resolve()
@@ -50,6 +74,14 @@ class SimRig(AuthorityRig):
         (self.folder / 'tmp').mkdir()
         self.config, reference, self.cnc, self.parameters, polygon = profile(ROOT)
         self.parameters[NAMESPACE + '/controller_server']['ros__parameters']['odom_topic'] = '/odom'
+        if getattr(self, 'lane_prototype', False):
+            # Slow earlier near the endpoint. Keep the original goal checker,
+            # speed floor, cruise speed and action deadline.
+            follow = self.parameters[NAMESPACE + '/controller_server']['ros__parameters']['FollowPath']
+            follow['approach_velocity_scaling_dist'] = .18
+            if 'D_GOAL_ENTRY_PREFIX' in os.environ:
+                from goal_entry_trial import PLUGIN
+                follow['plugin'] = PLUGIN
         (self.folder / 'parameters.yaml').write_text(yaml.safe_dump(self.parameters, sort_keys=False))
         (self.folder / 'footprint.json').write_text(json.dumps(polygon))
         self.session = ReferenceSession(reference)
@@ -164,9 +196,14 @@ class SimRig(AuthorityRig):
         self.v, self.w = v.x, w.z
         self.poses.append(dict(ros_ns=key, receipt_ns=receipt, x=self.x, y=self.y, yaw=self.yaw, v=self.v, w=self.w,
                                linear=[v.x,v.y,v.z], angular=[w.x,w.y,w.z]))
+        if getattr(self, 'lane_prototype', False):
+            self.poses[-1]['ready_ns'] = time.monotonic_ns()
         if self.tracker:
             self.tracker.observe(sample, ros_ns=self.node.get_clock().now().nanoseconds, monotonic_ns=time.monotonic_ns())
-            if self.tracker.phase in ('STOPPING','CANCELLING','FAULT'):
+            if (self.tracker.phase in ('STOPPING','CANCELLING','FAULT')
+                    or (self.tracker.phase == 'COMPLETE' and getattr(self, 'lane_prototype', False)
+                        and self.tracker.accepted_dwell
+                        and self.tracker.accepted_dwell['end'] == (key, receipt))):
                 self.stop_checks.append(dict(ros_ns=key,receipt_ns=receipt,
                     linear_norm_mps=math.hypot(v.x,v.y,v.z),angular_norm_radps=math.hypot(w.x,w.y,w.z),
                     stationary_since=self.tracker._stationary_since,phase=self.tracker.phase))
@@ -220,9 +257,46 @@ class SimRig(AuthorityRig):
             self.transition(server,1)
             self.transition(server,3)
 
+    def check_unconfigured(self, server, client, check):
+        """Require a live read-only round trip before the single configure call."""
+        started = time.monotonic()
+        record = dict(server=server, started=started)
+        path = self.folder / (server + '-precondition.log')
+        command = ['ros2', 'lifecycle', 'get', NAMESPACE + '/' + server]
+        if getattr(self, 'lane_prototype', False):
+            # A graph snapshot can miss a newly launched server. Discover
+            # the named service directly within the original shared budget.
+            command = [sys.executable, str(Path(__file__).resolve()), '--read-lifecycle-state', server]
+            record['command'] = command
+        try:
+            # The independent reader uses the same ROS domain and discovery
+            # policy as the server. Share the original discovery deadline.
+            self.until(client.service_is_ready, 10, check=check)
+            record['sent'] = time.monotonic()
+            with path.open('x') as log:
+                process = subprocess.Popen(command, env=self.env, stdout=log, stderr=subprocess.STDOUT)
+                try:
+                    self.until(lambda: process.poll() is not None,
+                               10 - (time.monotonic() - started), check=check)
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait(timeout=3)
+            record.update(received=time.monotonic(), returncode=process.returncode,
+                          output=path.read_text().strip())
+            assert record['received'] - started < 10 and process.returncode == 0, record
+            assert record['output'].splitlines()[-1:] == ['unconfigured [1]'], record
+            assert client.service_is_ready(), 'configure service lost during readiness check'
+        finally:
+            with (self.folder/'lifecycle-readiness.jsonl').open('a') as log:
+                print(json.dumps(record), file=log)
+
     def transition(self, server, transition, check=True):
         client = self.lifecycle_clients[server]
-        self.until(client.service_is_ready, 10, check=check)
+        if transition == 1 and getattr(self, 'track_clock_wait', False):
+            self.check_unconfigured(server, client, check)
+        else:
+            self.until(client.service_is_ready, 10, check=check)
         # Service request discovery can precede the reply endpoint handshake.
         # Retain a bounded discovery interval before a one-shot state mutation.
         self.pump(.2, check=check)
@@ -238,7 +312,9 @@ class SimRig(AuthorityRig):
         self.session.start('d-controlled-sim', ros_ns=self.now_ns, monotonic_ns=time.monotonic_ns())
         route = bind_route(self.session,generate_route('d-sim-route',parameters or config.parameters,config.limits),
                            ros_ns=self.now_ns,monotonic_ns=time.monotonic_ns())
-        self.tracker = SegmentTracker(self.session,route,self.config)
+        self.tracker = SegmentTracker(self.session,route,self.config,
+                                      prototype_final_stop=getattr(self, 'lane_prototype', False)
+                                      and len(route.segments) == 1)
         self.port = AuthorizedActions(self, NAMESPACE)
         self.until(lambda:self.port.follow.server_is_ready() and self.port.spin.server_is_ready(),10)
         self.until(lambda:self.tracker._feedback is not None and self.tracker._settled(self.tracker._feedback),
@@ -251,7 +327,11 @@ class SimRig(AuthorityRig):
             (self.folder/(name+'.json')).write_text(json.dumps(getattr(self,name)))
 
     def close(self):
-        self.save()
+        # A synchronous recording can outlast the selector's clock budget.
+        # The disarmed wheel fixture checkpoints after the revoke exchange.
+        defer_snapshot = getattr(self, 'defer_shutdown_snapshot', False)
+        if not defer_snapshot:
+            self.save()
         self.tracker = None
         try:
             if getattr(self,'servers_started',False):
@@ -266,6 +346,8 @@ class SimRig(AuthorityRig):
             self.pump(1.2)
         except Exception as exc:
             self.cleanup.append(dict(revoke_error=str(exc)))
+        if defer_snapshot:
+            self.save()
         for process in reversed(self.processes):
             if process.poll() is None:
                 os.killpg(process.pid,signal.SIGINT)
@@ -376,4 +458,7 @@ def main():
 
 
 if __name__=='__main__':
-    main()
+    if len(sys.argv) == 3 and sys.argv[1] == '--read-lifecycle-state':
+        read_lifecycle_state(sys.argv[2])
+    else:
+        main()

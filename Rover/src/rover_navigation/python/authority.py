@@ -41,7 +41,10 @@ class PendingTrack:
 class CommandAuthority:
     SOURCES = ('disarmed', 'manual', 'scripted', 'track', 'spin', 'idle')
 
-    def __init__(self, reference_config, timeout_s, *, track_clock_wait=False):
+    def __init__(self, reference_config, timeout_s, *, track_clock_wait=False, two_tick_wait=False):
+        if two_tick_wait and not track_clock_wait:
+            raise ValueError('two-tick eligibility requires the track clock experiment')
+        self.track_leads = (1_000_000, 2_000_000) if two_tick_wait else (1_000_000,)
         if not math.isfinite(timeout_s) or timeout_s <= 0:
             raise ValueError('positive finite shared command timeout required')
         self.config = reference_config
@@ -228,7 +231,7 @@ class CommandAuthority:
         if command.stamp_ns <= self.fence_ros or receipt <= self.fence_mono:
             return False  # queued old phase traffic cannot refresh authority
         wait = (self.track_clock_wait and self.armed and source == 'track'
-                and self.pending_action is not None and command.stamp_ns - ros == 1_000_000
+                and self.pending_action is not None and command.stamp_ns - ros in self.track_leads
                 and any(values))
         if not wait and not 0 <= ros - command.stamp_ns < self.budget:
             self.rejected_timing = dict(source=source, stamp_ns=command.stamp_ns,

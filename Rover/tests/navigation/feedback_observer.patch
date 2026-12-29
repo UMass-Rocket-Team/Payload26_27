@@ -1,0 +1,31 @@
+--- a/observer.cpp
++++ b/observer.cpp
+@@ -29,7 +29,7 @@
+     const char *path = std::getenv("MOTOR_RESPONSE_PHYSICS_LOG");
+     if (!path || !(out_ = std::fopen(path, "wx")))
+       throw std::runtime_error("Cannot create passive physics trace");
+-    std::fprintf(out_, "stamp,dt,x,y,z,qx,qy,qz,qw,imu_ax,imu_ay,imu_az,iqx,iqy,iqz,iqw,left_v,right_v,left_rear_v,right_rear_v,left_cmd,right_cmd\n");
++    std::fprintf(out_, "stamp,dt,x,y,z,qx,qy,qz,qw,imu_ax,imu_ay,imu_az,iqx,iqy,iqz,iqw,left_v,right_v,left_rear_v,right_rear_v,left_cmd,right_cmd,steady_ns,wall_ns\n");
+   }
+   void PreUpdate(const gz::sim::UpdateInfo &, gz::sim::EntityComponentManager &ecm) override {
+     if (!base_) base_ = ecm.EntityByComponents(c::Link(), c::Name("base_link"));
+@@ -44,6 +44,8 @@
+   }
+   void PostUpdate(const gz::sim::UpdateInfo &info,
+       const gz::sim::EntityComponentManager &ecm) override {
++    const auto steady = std::chrono::steady_clock::now();
++    const auto wall = std::chrono::system_clock::now();
+     if (info.paused || !base_ || !imu_) return;
+     const auto *a = ecm.Component<c::LinearAcceleration>(imu_);
+     if (!a) return;
+@@ -62,7 +64,9 @@
+       const auto *v = ecm.Component<c::JointVelocityCmd>(wheels_[i]);
+       std::fprintf(out_, ",%.17g", v && !v->Data().empty() ? v->Data()[0] : NAN);
+     }
+-    std::fprintf(out_, "\n");
++    std::fprintf(out_, ",%lld,%lld\n",
++      (long long) std::chrono::duration_cast<std::chrono::nanoseconds>(steady.time_since_epoch()).count(),
++      (long long) std::chrono::duration_cast<std::chrono::nanoseconds>(wall.time_since_epoch()).count());
+   }
+ };
+ }

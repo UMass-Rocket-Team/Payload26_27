@@ -1,0 +1,5 @@
+<library path="lane_goal_entry">
+  <class type="lane_goal_entry::Controller" base_class_type="nav2_core::Controller">
+    <description>Single-lane Regulated Pure Pursuit with a zero request at goal entry.</description>
+  </class>
+</library>

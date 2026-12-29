@@ -31,6 +31,7 @@ def configure_clock_bridge(rig, *, clock_participant_profile=None,
             FASTRTPS_DEFAULT_PROFILES_FILE=str(profile_copy),RMW_FASTRTPS_USE_QOS_FROM_XML='0')
     launcher.write_text(
         'import os,sys\n'
+        +('os.sched_setaffinity(0, {2})\n' if getattr(rig, 'lane_prototype', False) else '')
         +('import ctypes\n'
           'assert ctypes.CDLL(None).prctl(0x59616d61, ctypes.c_ulong(-1), 0, 0, 0)==0\n'
           if capture_blocked_stack else '')+
@@ -102,9 +103,12 @@ def configure_clock_bridge(rig, *, clock_participant_profile=None,
                    ROVER_INTAKE_TRACE=str(rig.folder/'intake.bin'),
                    ROVER_INTAKE_THREAD=str(rig.folder/'intake-thread.txt'))
     if env:
+        prefix = ('        kwargs["prefix"] = "/usr/bin/taskset -c 3"\n'
+                  if getattr(rig, 'lane_prototype', False) else '')
         source += ('\n_original_node = localization.Node\n'
                    'def _intake_node(**kwargs):\n'
                    '    if kwargs.get("name") == "rover_point_lio":\n'
+                   + prefix +
                    f'        kwargs["additional_env"] = dict(kwargs.get("additional_env") or {{}}, **{env!r})\n'
                    '    return _original_node(**kwargs)\n'
                    'localization.Node = _intake_node\n')
@@ -115,7 +119,8 @@ def configure_clock_bridge(rig, *, clock_participant_profile=None,
         rig.env['ROVER_CLOCK_THREAD'] = str(rig.folder/'clock-thread.txt')
         shutil.copy2(Path(__file__).with_name('sample_clock_thread.py'),rig.folder/'clock-thread-sampler.py')
     from rclpy.utilities import get_rmw_implementation_identifier
-    manifest = dict(selector=selector_identity() if getattr(rig, 'track_clock_wait', False) else None,
+    manifest = dict(selector=selector_identity(getattr(rig, 'lane_prototype', False))
+                    if getattr(rig, 'track_clock_wait', False) else None,
         sensor_setup=sensor_setup() if imu_participant_profile or lidar_participant_profile else None,
         binary=str(binary), binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
         library=str(library), library_sha256=hashlib.sha256(library.read_bytes()).hexdigest(),
@@ -169,7 +174,7 @@ def sensor_setup():
                 procedure={name:digest(root/name) for name in files})
 
 
-def selector_identity():
+def selector_identity(lane_prototype=False):
     """Bind the installed node, module, launch file and opt-in to this checkout."""
     from ament_index_python.packages import get_package_prefix
     from rover_navigation import authority
@@ -183,25 +188,70 @@ def selector_identity():
                            (module,'src/rover_navigation/python/authority.py'),
                            (launch,'launch/navigation/authority.launch.py')):
         assert digest(path) == digest(root/original), 'selector overlay differs from source'
-    return dict(enabled=True, files={str(p):digest(p) for p in (executable,module)},
-                launch_sha256=digest(launch), argument='experimental_track_clock_wait:=true')
+    result = dict(enabled=True, files={str(p):digest(p) for p in (executable,module)},
+                  launch_sha256=digest(launch), argument='experimental_track_clock_wait:=true')
+    if lane_prototype:
+        from rover_navigation import tracking, authority_tracking_ros
+        files = [Path(m.__file__).resolve() for m in (tracking, authority_tracking_ros)]
+        for p in files:
+            assert p.is_relative_to(prefix) and digest(p) == digest(root/'src/rover_navigation/python'/p.name)
+        files.extend(root/'tests/navigation'/name for name in
+                     ('run_authority_sim.py','run_wheel_aid_gate.py','authority_sim.launch.py'))
+        result['prototype'] = dict(argument='experimental_two_tick_wait:=true', lead_ns=[1000000,2000000],
+                                   approach_distance_m=.18,
+                                   estimator_cpus=[3], control_cpus=[2], simulation_cpus=[0,1],
+                                   world_real_time_factor=.65, physics_step_s=.001,
+                                   deadline_exclusive_ns=2000000, final_mps=.015, dwell_ns=200000000,
+                                   files={str(p):digest(p) for p in files})
+        if 'D_GOAL_ENTRY_PREFIX' in os.environ:
+            from goal_entry_trial import identity
+            result['prototype']['goal_entry'] = identity(prefix)
+    return result
 
 
 def verify_selector(folder, expected):
-    assert expected == selector_identity(), 'selector identity drift'
+    prototype = expected.get('prototype')
+    assert expected == selector_identity(bool(prototype)), 'selector identity drift'
     live = json.loads((folder/'selector-identity.json').read_text())
     assert live['enabled'] is True and live['files'] == expected['files']
     command = json.loads((folder/'simulation-command.json').read_text())
+    assert live.get('two_tick_wait', False) is bool(prototype)
+    if prototype:
+        from xml.etree import ElementTree
+        import yaml
+        params = yaml.safe_load((folder/'parameters.yaml').read_text())
+        controller = params['/navigation_c_fixture/controller_server']['ros__parameters']
+        if 'goal_entry' in prototype:
+            entry = prototype['goal_entry']
+            assert digest(folder/'parameters.yaml') == entry['parameters']
+            assert controller['FollowPath']['plugin'] == entry['plugin']
+        assert controller['FollowPath']['approach_velocity_scaling_dist'] == prototype['approach_distance_m']
+        physics = ElementTree.parse(folder/'server-world.sdf').find('world/physics')
+        assert float(physics.findtext('real_time_factor')) == prototype['world_real_time_factor']
+        assert float(physics.findtext('max_step_size')) == prototype['physics_step_s']
+        affinity = json.loads((folder/'cpu-affinity.json').read_text())
+        control = {'rover_clock_bridge','command_selector'}
+        if (folder/'controller_server-command.json').exists():
+            control.update(('controller_server','behavior_server'))
+        assert set(affinity)==control | {'rover_point_lio','rover_imu_bridge','rover_lidar_bridge','harness'}
+        for name, cpus in affinity.items():
+            key = ('control_cpus' if name in control else
+                   'estimator_cpus' if name=='rover_point_lio' else 'simulation_cpus')
+            assert cpus == prototype[key]
+    assert [v for v in command if v.startswith('experimental_two_tick_wait:=')] == (
+        [prototype['argument']] if prototype else [])
     assert [v for v in command if v.startswith('experimental_track_clock_wait:=')] == [expected['argument']]
 
 
-def requested_configuration(prefix, profile, imu=None, lidar=None, estimator=None, *, track_clock_wait=False):
+def requested_configuration(prefix, profile, imu=None, lidar=None, estimator=None, *,
+                            track_clock_wait=False, lane_prototype=False):
+    assert not lane_prototype or track_clock_wait
     if prefix is None:
         assert profile is None and imu is None and lidar is None and estimator is None and not track_clock_wait
         return None
     from rclpy.utilities import get_rmw_implementation_identifier
     return configuration_identity(dict(
-        selector=selector_identity() if track_clock_wait else None,
+        selector=selector_identity(lane_prototype) if track_clock_wait else None,
         sensor_setup=sensor_setup() if imu or lidar else None,
         imu_participant_profile_sha256=digest(imu) if imu else None,
         estimator_participant_profile_sha256=digest(estimator) if estimator else None,
@@ -213,9 +263,10 @@ def requested_configuration(prefix, profile, imu=None, lidar=None, estimator=Non
         publication_mode_override='SYNCHRONOUS',rmw=get_rmw_implementation_identifier()))
 
 
-def require_qualified_configuration(recorded, prefix, profile, imu=None, lidar=None, estimator=None, *, track_clock_wait=False):
+def require_qualified_configuration(recorded, prefix, profile, imu=None, lidar=None, estimator=None, *,
+                                    track_clock_wait=False, lane_prototype=False):
     assert recorded == requested_configuration(prefix,profile,imu,lidar,estimator,
-                                                 track_clock_wait=track_clock_wait), (
+                                                 track_clock_wait=track_clock_wait, lane_prototype=lane_prototype), (
         'requalify the exact bridge executable/library/profile/procedure before motion')
 
 

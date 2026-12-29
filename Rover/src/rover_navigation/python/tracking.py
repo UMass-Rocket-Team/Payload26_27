@@ -75,7 +75,11 @@ class SegmentTracker:
     or revoke a publisher: its stop/cancel requests need the later D/F integration.
     """
 
-    def __init__(self, session, route, config):
+    def __init__(self, session, route, config, *, prototype_final_stop=False):
+        if prototype_final_stop and len(route.segments) != 1:
+            raise ValueError('prototype settling requires a single lane')
+        self.prototype_final_stop = prototype_final_stop
+        self.stop_ack = self.accepted_dwell = None
         self.session, self.route, self.config = session, route, config
         self.phase = 'IDLE'
         self.segment_index = 0
@@ -96,10 +100,25 @@ class SegmentTracker:
         return requests
 
     def _stop(self, now_ns):
+        self.stop_ack = self.accepted_dwell = None
         self._requests.append(Request('stop', self.active_token or 0, self.segment_index))
         self.stop_verified = False
         self._stationary_since = None
         self._stop_deadline = now_ns + round(self.config.settle_timeout_s*1e9)
+
+    def _prototype_stop(self):
+        return (self.prototype_final_stop and self.phase == 'STOPPING'
+                and self._action_kind == 'follow_path' and self._after_stop == 'complete'
+                and self.active_token is None)
+
+    def acknowledge_stop(self, ros_ns, monotonic_ns):
+        # Called only on successful revoke after terminal action acknowledgement.
+        if self._prototype_stop() and self.stop_ack is None:
+            if monotonic_ns > self._stop_deadline or ros_ns <= 0:
+                self.fault('invalid or late stop acknowledgment', monotonic_ns)
+                return
+            self.stop_ack = ros_ns, monotonic_ns
+            self._stationary_since = None
 
     def _action(self, kind, now_ns, angle=0.0):
         if self.active_token is not None:
@@ -132,7 +151,17 @@ class SegmentTracker:
             self.fault(str(exc), monotonic_ns)
             return
         self._feedback = evidence
-        stationary = (math.hypot(*evidence.linear) <= self.session.config.stationary_linear_mps
+        limit = self.session.config.stationary_linear_mps
+        if self._prototype_stop():
+            if monotonic_ns > self._stop_deadline:
+                self.fault('stop or cancellation acknowledgment deadline exceeded', monotonic_ns)
+                return
+            if (self.stop_ack is None or evidence.stamp_ns <= self.stop_ack[0]
+                    or evidence.receipt_ns <= self.stop_ack[1]):
+                self._stationary_since = None
+                return
+            limit = .015
+        stationary = (math.hypot(*evidence.linear) <= limit
                       and math.hypot(*evidence.angular) <= self.session.config.stationary_angular_radps)
         if not stationary:
             self._stationary_since = None
@@ -155,6 +184,9 @@ class SegmentTracker:
                     self.fault(str(exc), monotonic_ns)
                     return
                 if self._after_stop == 'complete':
+                    if self._prototype_stop():
+                        self.accepted_dwell = dict(ack=self.stop_ack, start=self._stationary_since,
+                                                   end=(evidence.stamp_ns, evidence.receipt_ns))
                     self.phase = 'COMPLETE'
                 elif self._after_stop == 'align':
                     next_heading = self.route.segments[self.segment_index + 1].start_heading_rad
@@ -179,8 +211,11 @@ class SegmentTracker:
             raise ReferenceError('estimated heading outside tolerance')
 
     def action_terminal(self, token, succeeded, *, monotonic_ns):
-        if token != self.active_token:
+        if token is None or token != self.active_token:
             return  # late callback cannot affect a newer action
+        if (self.prototype_final_stop and self.phase == 'TRACK'
+                and monotonic_ns > self._deadline):
+            self.fault('action deadline exceeded', monotonic_ns)
         self.active_token = None
         self._deadline = None
         if self.phase == 'FAULT':

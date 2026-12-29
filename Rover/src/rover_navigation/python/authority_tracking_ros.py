@@ -24,7 +24,13 @@ class AuthorizedActions(SegmentActionClient):
             self.rig.call('bind', action=str(request.token))
             self.generations[request.token] = self.rig.generation
         elif request.kind in ('stop', 'cancel'):
-            self.rig.call('revoke')
+            status = self.rig.call('revoke')
+            if request.kind == 'stop' and getattr(self.tracker, 'prototype_final_stop', False):
+                if status['armed'] or status['pending_action'] is not None:
+                    self.tracker.fault('terminal stop not acknowledged', time.monotonic_ns())
+                else:
+                    self.tracker.acknowledge_stop(self.rig.node.get_clock().now().nanoseconds,
+                                                  time.monotonic_ns())
         super().dispatch(request, ros_ns=self.rig.now_ns, monotonic_ns=time.monotonic_ns())
 
     def observe_authority(self, status):

@@ -1,6 +1,38 @@
 # Navigation D: goal brief for a fresh Codex session
 
-**Current checkpoint, December 26, 2026, Eastern time.** The
+[Start here in a fresh session](navigation_component_d_fresh_agent_handoff.md) for the current decision, workspace and read-only checks.
+
+**December 28, 2026.** The [approved goal-entry experiment](navigation_component_d_feedback_report.md#goal-entry-experiment)
+loaded in Nav2. Five batches stopped at stationary qualification.
+No new lane or turn ran. See the [current handoff](navigation_component_d_fresh_agent_handoff.md)
+for the pending CPU placement decision.
+
+**Earlier checkpoint, December 28, 2026.** The [feedback and repeatability report](navigation_component_d_feedback_report.md)
+records the disarmed timing comparison and fresh qualifications. The
+latest lane stayed inside the feedback limit but Nav2 aborted near the
+goal. All three full scores failed. Component D remains partial. See
+the [current handoff](navigation_component_d_clock_delivery_handoff.md)
+for the proposed controller change. Paused before further driving.
+
+**Earlier checkpoint, December 28, 2026.** The
+[paced prototype](navigation_component_d_prototype_report.md) passed
+three fresh disarmed windows and the full first lane. Its same-configuration
+confirmation reached the target, stopped and then faulted on stale
+feedback. The physical demonstration worked twice. Repeatability of the
+complete gate remains open. Pause before further driving. See the
+[current handoff](navigation_component_d_clock_delivery_handoff.md).
+
+**Earlier checkpoint, December 26, 2026, Eastern time.** The
+[continuous first-lane repair](navigation_component_d_lane_repair_report.md)
+is paused for a selector policy decision. The latest isolated R/v5
+and read-only dispatch overlay passed all three stationary windows.
+Both lane scores failed. A two-tick future command caused immediate
+revocation and one late estimated speed exceeded the original bound.
+Review the [handoff](navigation_component_d_clock_delivery_handoff.md)
+before resuming. No change to eligibility or further driving is authorized.
+Component D remains PARTIAL and the overall goal is incomplete.
+
+**Earlier checkpoint, December 26, 2026, Eastern time.** The
 [S/v2 first-lane attempt](navigation_component_d_selector_lane_report.md)
 failed on the original tracking deadline after passing near the target
 and curving away. The selector successfully held and released one early

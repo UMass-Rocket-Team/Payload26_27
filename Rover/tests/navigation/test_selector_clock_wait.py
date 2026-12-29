@@ -1,4 +1,5 @@
 """Opt-in selector timing. All armed state is synthetic, with an isolated sink."""
+import asyncio
 from dataclasses import replace
 import json
 import os
@@ -13,7 +14,7 @@ from rclpy.executors import SingleThreadedExecutor
 from rclpy.parameter import Parameter
 from rosgraph_msgs.msg import Clock
 from rover_navigation.authority import CommandAuthority
-from rover_navigation.authority_ros import SelectorNode
+from rover_navigation.authority_ros import PrototypeExecutor, SelectorNode
 from test_authority import Fixture
 
 TICK = 1_000_000
@@ -156,9 +157,10 @@ def isolated(request):
     rclpy.init(context=context,domain_id=220)
     node=SelectorNode(context=context, cli_args=['--ros-args','-r','/rover/cmd_vel:=/test/selector_sink'],
         parameter_overrides=[Parameter('use_sim_time',value=True),
-                             Parameter('experimental_track_clock_wait',value=True)])
+                             Parameter('experimental_track_clock_wait',value=True),
+                             Parameter('experimental_two_tick_wait',value=getattr(request, 'param', False))])
     observer=rclpy.create_node('selector_fixture',context=context)
-    executor=SingleThreadedExecutor(context=context)
+    executor=PrototypeExecutor(node) if node.prototype_executor else SingleThreadedExecutor(context=context)
     executor.add_node(node)
     executor.add_node(observer)
     sink=[]
@@ -201,6 +203,89 @@ def isolated(request):
         node.destroy_node()
         observer.destroy_node()
         context.shutdown()
+
+
+@pytest.mark.parametrize('isolated', [True], indirect=True)
+def test_goal_entry_zero_preserves_bound_action_until_revoke(isolated):
+    node, update, until, msg, sink, commands = isolated
+    action = node.core.pending_action
+    msg.twist.linear.x = 0.
+    msg.header.stamp.nanosec -= TICK
+    commands.publish(msg)
+    until(lambda: msg in sink)
+    assert node.core.armed and node.core.pending_action == action and action is not None
+    assert node.core.pending_track is None
+    assert [e['event'] for e in node.trace if e['event'] == 'forward'] == ['forward']
+    node.core.revoke('lost authority', time.monotonic_ns())
+    node.receive('track', msg)
+    assert not node.core.armed
+    assert len([e for e in node.trace if e['event'] == 'forward']) == 1
+
+
+@pytest.mark.parametrize('isolated', [True], indirect=True)
+@pytest.mark.parametrize('ticks', [7, 4, 0, -1])
+def test_clock_arrives_between_wait_and_track_take(isolated, ticks):
+    node, update, until, msg, sink, commands = isolated
+    msg.header.stamp.nanosec += 6*TICK
+    commands.publish(msg)
+    if ticks:
+        update(10_350_000_000 + ticks*TICK)
+    # Hold dispatch until both DDS samples can queue. Force track to be
+    # selected first, as if the clock wasn't ready in the wait-set snapshot.
+    time.sleep(.01)
+    assert node.get_clock().now().nanoseconds == 10_350_000_000
+    asyncio.run(node.executor._take_subscription(node.track_input)())
+    until(lambda: bool(sink))
+    priority = [e for e in node.trace if e['event'] == 'priority_clock']
+    assert len(priority) == int(bool(ticks))
+    receipt, = [e for e in node.trace if e['event'] == 'receipt']
+    assert receipt['ros_ns'] == 10_350_000_000 + ticks*TICK
+    assert [m for m in sink if m.twist.linear.x] == ([msg] if ticks == 7 else [])
+    assert node.core.armed == (ticks == 7)
+    assert node.core.pending_track is None
+
+
+@pytest.mark.parametrize('isolated', [True], indirect=True)
+@pytest.mark.parametrize('case', ['release','lost','late','conflict','revoke','three','partial'])
+def test_prototype_sink(isolated, case):
+    node, update, until, msg, sink, _ = isolated
+    msg.header.stamp.nanosec += (2 if case == 'three' else 1)*TICK
+    node.receive('track', msg)
+    if case != 'three':
+        assert node.core.pending_track.message is msg
+    if case == 'late':
+        time.sleep(.003)
+    if case == 'revoke':
+        node.core.revoke('operator', time.monotonic_ns())
+        node.zero()
+    if case == 'conflict':
+        node.receive('track', msg)
+    if case != 'lost':
+        update(10_351_000_000 if case == 'partial' else 10_352_000_000)
+    until(lambda: bool(sink))
+    assert [m for m in sink if m.twist.linear.x] == ([msg] if case == 'release' else [])
+    assert node.core.pending_track is None and node.core.armed == (case == 'release')
+    if case == 'release':
+        release, = [r for r in node.trace if r['event']=='release']
+        inline, = [r for r in node.trace if r['event']=='inline_confirm']
+        assert inline['receipt'] == release['receipt']
+        assert inline['steady_ns'] <= release['decision_ns']
+        assert release['ros_ns'] >= release['stamp_ns']
+        assert 0 <= release['decision_ns']-release['receipt'] < 2*TICK
+
+
+def test_trace_catches_up_after_two_tick_rejection_without_release(isolated, tmp_path):
+    node,update,until,msg,sink,_=isolated
+    node.trace_root=str(tmp_path)
+    msg.header.stamp.nanosec+=TICK
+    node.receive('track',msg)
+    assert not node.core.armed and node.core.pending_track is None
+    assert node.core.rejected_timing['age_ns']==-2*TICK
+    update(10_352_000_000)
+    until(lambda: any(r['event']=='clock_delta' for r in node.trace) and bool(sink))
+    assert [r['delta_ns'] for r in node.trace if r['event']=='clock_delta']==[2*TICK]
+    assert not any(r['event'] in ('forward','pending','release') for r in node.trace)
+    assert not any(m.twist.linear.x for m in sink)
 
 
 @pytest.mark.parametrize('order',['command_first','clock_first','timeout','late','conflict','rewind'])

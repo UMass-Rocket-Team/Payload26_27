@@ -1,5 +1,6 @@
 """Opt-in D command boundary. Does not start actions or automatically arm."""
 
+import os
 from pathlib import Path
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
@@ -17,6 +18,8 @@ def generate_launch_description():
         DeclareLaunchArgument('use_sim_time', default_value='true'),
         DeclareLaunchArgument('experimental_track_clock_wait', default_value='false',
                               choices=['true', 'false']),
+        DeclareLaunchArgument('experimental_two_tick_wait', default_value='false',
+                              choices=['true', 'false']),
         DeclareLaunchArgument('config', default_value=str(control / 'config/cnc.yaml')),
         DeclareLaunchArgument('start_source', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('input_mode', default_value='keyboard', choices=['keyboard', 'scripted']),
@@ -24,7 +27,11 @@ def generate_launch_description():
         Node(package='rover_control', executable='command_gateway', name='command_gateway',
              parameters=[LaunchConfiguration('config'), common], output='screen'),
         Node(package='rover_navigation', executable='command_selector', name='command_selector',
+             **({'prefix': '/usr/bin/taskset -c 2'} if os.getenv('D_SELECTOR_TIMING_ROOT')
+                and os.getenv('D_SELECTOR_WITH_CLOCK') == '1' else {}),
              parameters=[common, {'cnc_config': LaunchConfiguration('config'),
+                'experimental_two_tick_wait': ParameterValue(
+                    LaunchConfiguration('experimental_two_tick_wait'), value_type=bool),
                 'experimental_track_clock_wait': ParameterValue(
                     LaunchConfiguration('experimental_track_clock_wait'), value_type=bool)}], output='screen'),
         Node(package='rover_control', executable='command_source', name='command_source',

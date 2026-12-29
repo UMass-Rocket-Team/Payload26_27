@@ -33,12 +33,14 @@ def generate_launch_description():
                    '/controller_manager', '--controller-manager-timeout', '60'], output='screen')
     authority = IncludeLaunchDescription(PythonLaunchDescriptionSource(str(
         Path(get_package_share_directory('rover_navigation')) / 'launch/authority.launch.py')),
-        launch_arguments={'experimental_track_clock_wait':
+        launch_arguments={'experimental_two_tick_wait': LaunchConfiguration('experimental_two_tick_wait'),
+                          'experimental_track_clock_wait':
                           LaunchConfiguration('experimental_track_clock_wait')}.items())
     return LaunchDescription([
         *localization.arguments(simulation=True),
         DeclareLaunchArgument('world', default_value=str(ROOT/'worlds/rover_flat.sdf')),
         DeclareLaunchArgument('experimental_track_clock_wait', default_value='false', choices=['true','false']),
+        DeclareLaunchArgument('experimental_two_tick_wait', default_value='false', choices=['true','false']),
         DeclareLaunchArgument('experimental_symmetric_drive', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('experimental_distributed_drive', default_value='false', choices=['true', 'false']),
         RegisterEventHandler(OnProcessExit(target_action=controllers,

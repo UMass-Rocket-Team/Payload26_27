@@ -23,15 +23,71 @@ def observe(tracker, t, x=0., y=0., yaw=0., v=0., w=0.):
 
 @pytest.fixture
 def prepared(route_config, make_session):
-    def make(lanes=2):
+    def make(lanes=2, prototype=False):
         session, _, clocks = make_session(0, 0, 0)
         p = replace(route_config.parameters, lane_length_m=0.2, lane_count=lanes, lane_spacing_m=0.1)
         bound = bind_route(session, generate_route('unit-tracking', p, route_config.limits), **clocks)
-        tracker = SegmentTracker(session, bound, load_tracking_config(ROOT / 'config/navigation/tracking.yaml'))
+        tracker = SegmentTracker(session, bound, load_tracking_config(ROOT / 'config/navigation/tracking.yaml'),
+                                 prototype_final_stop=prototype)
         for t in (20_300_000_000, 20_400_000_000, 20_500_000_000):
             observe(tracker, t)
         return tracker, t
     return make
+
+
+@pytest.mark.parametrize('case', ['pass','default','no_ack','fault','cancel','excursion','angular',
+                                  'pose','timeout','failed','late_action','no_feedback','pre_ack'])
+def test_prototype_stop(prepared, case):
+    tracker, t = prepared(1, case != 'default')
+    tracker.begin(ros_ns=t, monotonic_ns=t)
+    token = tracker.active_token
+    if case == 'cancel':
+        tracker.cancel(monotonic_ns=t)
+    tracker.action_terminal(token, case != 'failed', monotonic_ns=(
+        tracker._deadline+1 if case == 'late_action' else t))
+    if case != 'no_ack':
+        tracker.acknowledge_stop(t+100_000_000 if case == 'pre_ack' else t, t)
+    if case == 'fault':
+        tracker.fault('lost', t)
+    if case in ('timeout','no_feedback'):
+        tracker.tick(ros_ns=t, monotonic_ns=t+3_000_000_001)
+    if case != 'no_feedback':
+        for i, speed in enumerate((.010297, .013837, .015), 1):
+            observe(tracker, t+i*100_000_000, x=.1 if case == 'pose' else .2,
+                    v=.015001 if case == 'excursion' and i == 2 else speed,
+                    w=.031 if case == 'angular' and i == 2 else 0.)
+    assert (tracker.phase == 'COMPLETE') == (case == 'pass')
+    assert bool(tracker.accepted_dwell) == (case == 'pass')
+
+
+@pytest.mark.parametrize('event', ['cancel', 'abort', 'missing_feedback', 'authority_loss'])
+def test_stationary_inside_goal_does_not_complete_active_track(prepared, event):
+    tracker, t = prepared(1, True)
+    tracker.begin(ros_ns=t, monotonic_ns=t)
+    request, = tracker.take_requests()
+    t = settle(tracker, t, .2)
+    assert tracker.phase == 'TRACK' and tracker.active_token == request.token
+    assert not tracker.take_requests() and tracker.accepted_dwell is None
+    if event == 'cancel':
+        tracker.cancel(monotonic_ns=t)
+    elif event == 'abort':
+        tracker.action_terminal(request.token, False, monotonic_ns=t)
+    elif event == 'missing_feedback':
+        tracker.tick(ros_ns=t+300_000_001, monotonic_ns=t+300_000_001)
+    else:
+        tracker.fault('authority lost', t)
+    assert tracker.phase == ('CANCELLING' if event == 'cancel' else 'FAULT')
+    assert any(r.kind == 'stop' for r in tracker.take_requests())
+    assert tracker.accepted_dwell is None
+
+
+def test_prototype_scope(prepared):
+    with pytest.raises(ValueError, match='single lane'):
+        prepared(2, True)
+    tracker, t = prepared(1, True)
+    observe(tracker, t+1, v=.011)
+    with pytest.raises(ReferenceError, match='stationary'):
+        tracker.begin(ros_ns=t+1, monotonic_ns=t+1)
 
 
 def settle(tracker, t, x, y=0., yaw=0.):

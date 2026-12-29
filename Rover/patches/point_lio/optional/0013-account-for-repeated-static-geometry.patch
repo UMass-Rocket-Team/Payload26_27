@@ -1,0 +1,175 @@
+--- a/include/rover_wheel_measurement.hpp
++++ b/include/rover_wheel_measurement.hpp
+@@ -51,6 +51,18 @@
+       throw std::invalid_argument("wheel qualification limits");
+   }
+ };
++#define ROVER_HAS_STATIC_MAP_CI 1
++struct RepeatSupport {
++  int64_t confirmed=0,last=0;
++  void start(int64_t stamp) {confirmed=last=stamp;}
++  bool advance(int64_t begin,int64_t end,bool identical,bool quiet,const Config &c) {
++    if(!c.scan_lateral||!confirmed||last!=begin||end<=begin||
++       end-begin>c.max_age_ns||end-confirmed>c.max_window_ns||!identical||!quiet) {
++      start(0);return false;
++    }
++    last=end;return true;
++  }
++};
+ struct Wheel {
+   int64_t stamp=0, receipt=0, epoch=0;
+   double forward=0, yaw=0, max_wheel=0;
+@@ -137,6 +149,21 @@
+     q_.push_back({stamp,receipt,epoch,(means[0]+means[1])/2,(means[1]-means[0])/c_.separation,maxima});
+     while(q_.size()>2&&q_[1].stamp<stamp-c_.max_window_ns-c_.max_alignment_ns) q_.pop_front();
+     reason="accepted";return true;
++  }
++  // Veto correlated-map weighting unless fresh wheels still cover the
++  // interval. This read never produces or consumes a wheel observation.
++  bool still_quiet(int64_t begin,int64_t end,int64_t now,int64_t steady) const {
++    if(begin<=0||end<=begin||end-begin>c_.max_window_ns||now<end||now-end>c_.max_age_ns) return false;
++    int64_t last=0;
++    for(const auto &w:q_) {
++      if(w.stamp<begin-c_.max_alignment_ns)continue;
++      if((!last && w.stamp>begin)||(last && w.stamp-last>c_.max_alignment_ns)||
++         w.max_wheel>c_.rest_speed||std::abs(w.yaw)>c_.rest_gyro||
++         w.stamp>now||w.receipt>steady||steady-w.receipt>c_.max_window_ns+c_.max_age_ns) return false;
++      if(w.stamp>=end)return w.stamp-end<=c_.max_alignment_ns&&steady-w.receipt<=c_.max_age_ns;
++      last=w.stamp;
++    }
++    return false;
+   }
+   Observation qualify(const Motion &m,int64_t now,int64_t steady) {
+     Observation o;o.stamp=m.end;o.epoch=m.epoch;
+--- a/include/rover_wheel_runtime.hpp
++++ b/include/rover_wheel_runtime.hpp
+@@ -25,6 +25,7 @@
+   void integrated(int64_t stamp, double state_time, double dt);
+   void receive_scan(const sensor_msgs::msg::PointCloud2::SharedPtr &message);
+   std::vector<sensor_msgs::msg::PointCloud2::SharedPtr> drain_scans();
++  double map_information(double filter_time);
+   Observation observation(double filter_time);
+   const Config &config() const;
+   void result(const Observation&,bool applied,const V3 &before,const V3 &after);
+--- a/src/rover_wheel_runtime.cpp
++++ b/src/rover_wheel_runtime.cpp
+@@ -43,7 +43,11 @@
+   int64_t scan_stamp=0,scan_receipt=0,last_scan=0,epoch=0,gyro_last=0;
+   V3 previous_gyro=V3::Zero();double max_gyro=0;
+   std::deque<InertialSample> gyro_history;
+-  Cloud::Ptr anchor;
++  Cloud::Ptr anchor,previous;
++  RepeatSupport support;
++  struct Pair {int64_t begin,end,receipt;bool identical;};
++  std::deque<Pair> pairs;
++  int64_t previous_stamp=0;
+   struct ScanReceipt {sensor_msgs::msg::PointCloud2::SharedPtr msg;int64_t receipt;};
+   struct WheelReceipt {sensor_msgs::msg::JointState::SharedPtr msg;int64_t receipt;};
+   std::deque<ScanReceipt> pending_scans;
+@@ -63,7 +67,8 @@
+   template<class T> T param(const std::string &key,const T &value) {
+     return node->declare_parameter<T>("rover_wheel_aid."+key,value);
+   }
+-  void motion_reset() {anchor.reset();motions.clear();scan_stamp=scan_receipt=0;max_gyro=0;if(evidence)evidence->reset(++epoch);}
++  void motion_reset() {
++    previous.reset();previous_stamp=0;pairs.clear();support.start(0);anchor.reset();motions.clear();scan_stamp=scan_receipt=0;max_gyro=0;if(evidence)evidence->reset(++epoch);}
+ };
+ Runtime::Runtime(const rclcpp::Node::SharedPtr &node):impl_(new Impl) {
+   auto &p=*impl_;p.node=node;
+@@ -312,6 +317,14 @@
+       V3 point(*x,*y,*z);if(point.allFinite()&&point.norm()>.5&&point.norm()<15)cloud->emplace_back(*x,*y,*z);
+     }
+   }catch(const std::runtime_error&){p.motion_reset();return;}
++  if(p.c.scan_lateral) {
++    bool same=p.previous&&!cloud->empty()&&p.previous->size()==cloud->size();
++    for(size_t i=0;same&&i<cloud->size();++i)
++      same=(*p.previous)[i].getVector3fMap()==(*cloud)[i].getVector3fMap();
++    if(p.pairs.size()>=8) {p.pairs.clear();p.support.start(0);}
++    p.pairs.push_back({p.previous_stamp,t,receipt,same});
++    p.previous=cloud;p.previous_stamp=t;
++  }
+   if(!p.anchor){p.anchor=cloud;p.scan_stamp=t;p.scan_receipt=receipt;p.max_gyro=0;return;}
+   if(t-p.scan_stamp<p.c.window_ns)return;
+   Motion motion;motion.begin=p.scan_stamp;motion.end=t;motion.receipt_begin=p.scan_receipt;
+@@ -334,17 +347,47 @@
+   if(p.motions.size()>=8){p.motion_reset();return;}
+   p.motions.push_back(motion);p.anchor=cloud;p.scan_stamp=t;p.scan_receipt=receipt;p.max_gyro=0;
+ }
++// Apply CI between the predicted prior and the ordinary scan posterior
++// only on exact repeats after an independently qualified static interval.
++// Neither the velocity observation nor the force samples are applied again.
++double Runtime::map_information(double filter_time) {
++  auto &p=*impl_;
++  if(!p.enabled||!p.c.scan_lateral||!p.healthy)return 1.;
++  const int64_t t=std::llround(filter_time*1e9);
++  while(!p.pairs.empty()&&p.pairs.front().end<t-1)p.pairs.pop_front();
++  if(p.pairs.empty()||std::abs(p.pairs.front().end-t)>1) {p.support.start(0);return 1.;}
++  auto pair=p.pairs.front();p.pairs.pop_front();
++  if(!p.support.confirmed)return 1.;
++  const auto now=p.node->now().nanoseconds(),steady=steady_now();
++  bool quiet=pair.receipt<=steady&&steady-pair.receipt<=p.c.max_age_ns&&
++    p.evidence->still_quiet(p.support.confirmed,pair.end,now,steady);
++  int64_t last=p.support.confirmed;
++  V3 low=V3::Constant(1e100),high=-low;
++  for(const auto &s:p.gyro_history) if(s.stamp>p.support.confirmed&&s.stamp<=pair.end) {
++    if(s.stamp-last!=1000000||s.gyro>p.c.rest_gyro||!std::isfinite(s.gyro)||
++       !s.acceleration.allFinite())quiet=false;
++    low=low.cwiseMin(s.acceleration);high=high.cwiseMax(s.acceleration);
++    last=s.stamp;
++  }
++  quiet=quiet&&last==pair.end&&(high-low).norm()*double(pair.end-p.support.confirmed)*1e-9<=p.c.rest_speed;
++  if(!p.support.advance(pair.begin,pair.end,pair.identical,quiet,p.c))return 1.;
++  p.events<<"map_ci,"<<pair.end<<",identical static geometry,0,"<<1-p.c.prior_weight<<'\n';
++  return 1-p.c.prior_weight;
++}
+ Observation Runtime::observation(double filter_time) {
+   auto &p=*impl_;Observation o;if(!p.enabled||!p.healthy)return o;
+   const int64_t t=std::llround(filter_time*1e9);
+   while(!p.motions.empty()&&p.motions.front().end<t-1){p.events<<"reject,"<<p.motions.front().end<<",late filter boundary,0,0,0,0,0,0,0,0,0\n";p.motions.pop_front();}
+   if(p.motions.empty()||std::abs(p.motions.front().end-t)>1)return o;
+   Motion m=p.motions.front();p.motions.pop_front();o=p.evidence->qualify(m,p.node->now().nanoseconds(),steady_now());
++  p.support.start(0);
+   if(o.kind==Observation::Unavailable)p.events<<"reject,"<<o.stamp<<','<<o.reason<<",0,0,0,0,0,0,0,0,0\n";
+   return o;
+ }
+ void Runtime::result(const Observation &o,bool applied,const V3 &before,const V3 &after) {
+-  auto &p=*impl_;p.events<<"update,"<<o.stamp<<','<<(applied?o.reason:"filter correction rejected")<<','<<o.kind<<','
++  auto &p=*impl_;
++  if(applied&&o.kind==Observation::Rest&&o.quiet.repeat_scan)p.support.start(o.stamp);
++  p.events<<"update,"<<o.stamp<<','<<(applied?o.reason:"filter correction rejected")<<','<<o.kind<<','
+     <<o.speed<<','<<o.variance<<','<<before.x()<<','<<before.y()<<','<<before.z()<<','<<after.x()<<','<<after.y()<<','<<after.z()<<','<<o.has_lateral<<','<<o.lateral
+     <<','<<o.quiet.duration<<','<<o.quiet.spread;
+   for(const auto &v:{o.quiet.mean,o.imbalance_before,o.imbalance_after})
+--- a/src/laserMapping.cpp
++++ b/src/laserMapping.cpp
+@@ -1276,7 +1276,7 @@
+                         idx += time_seq[k];
+                         continue;
+                     }
+-                    if (!kf_input.update_iterated_dyn_share_modified()) {
++                    if (!kf_input.update_iterated_dyn_share_modified(rover_validation->map_information(time_current))) {
+                         idx = idx + time_seq[k];
+                         continue;
+                     }
+--- a/include/IKFoM/IKFoM_toolkit/esekfom/esekfom.hpp
++++ b/include/IKFoM/IKFoM_toolkit/esekfom/esekfom.hpp
+@@ -178,7 +178,7 @@
+ 		}
+ 	}
+ 
+-	bool update_iterated_dyn_share_modified() {
++	bool update_iterated_dyn_share_modified(double map_information = 1.) {
+ 		dyn_share_modified<scalar_type> dyn_share;
+ 		state x_propagated = x_;
+ 		int dof_Measurement;
+@@ -197,7 +197,9 @@
+ 			Matrix<scalar_type, Eigen::Dynamic, Eigen::Dynamic> h_x = dyn_share.h_x;
+ 			// Matrix<scalar_type, Eigen::Dynamic, Eigen::Dynamic> h_v = dyn_share.h_v;
+ 			dof_Measurement = h_x.rows();
+-			m_noise = dyn_share.M_Noise;
++			// CI(prior, scan posterior) retains the prior once and adds only
++			// the posterior weight times the linearized scan information.
++			m_noise = dyn_share.M_Noise / map_information;
+ 			// dof_Measurement_noise = dyn_share.R.rows();
+ 			// vectorized_state dx, dx_new;
+ 			// x_.boxminus(dx, x_propagated);

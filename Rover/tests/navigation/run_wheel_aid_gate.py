@@ -35,11 +35,28 @@ def module(name, path):
     return value
 
 
+def thread_snapshot(proc):
+    """Require a complete task listing despite short-lived worker exits."""
+    missing = []
+    for _ in range(3):
+        try:
+            tasks = list((proc/'task').iterdir())
+            names = {t.name: (t/'comm').read_text().strip() for t in tasks}
+            waits = {t.name: (t/'wchan').read_text() for t in tasks}
+            if proc.name in names:
+                return dict(thread_names=names, threads=waits, transient_task_errors=missing)
+            missing.append('process leader missing')
+        except (FileNotFoundError, ProcessLookupError) as exc:
+            missing.append(str(exc))
+    raise RuntimeError(f'incomplete task audit for {proc}: {missing}')
+
+
 class WheelRig(PivotRig):
     def __init__(self, folder, prefix, candidate, observer, estimator_source, *,
                  clock_bridge_prefix=None, clock_participant_profile=None,
                  imu_participant_profile=None, lidar_participant_profile=None, estimator_participant_profile=None,
-                 track_clock_wait=False):
+                 track_clock_wait=False, lane_prototype=False):
+        self.lane_prototype = lane_prototype
         self.track_clock_wait = track_clock_wait
         if track_clock_wait:
             assert all((clock_bridge_prefix, clock_participant_profile, imu_participant_profile,
@@ -100,6 +117,10 @@ class WheelRig(PivotRig):
         saved = self.folder/'libphysics_observer.so'
         shutil.copy2(observer, saved)
         world = ET.parse(ROOT/'worlds/rover_flat.sdf')
+        if self.lane_prototype:
+            # Leave each physics step and all sensor periods intact. Give
+            # the simulator and its ROS participants more wall time per step.
+            world.find('world/physics/real_time_factor').text = '0.65'
         ET.SubElement(world.getroot().find('world'), 'plugin', filename=str(saved), name='motor_response::Observer')
         self.observer_world = self.folder/'observer-input/rover_flat.sdf'
         self.observer_world.parent.mkdir()
@@ -130,14 +151,31 @@ class WheelRig(PivotRig):
             self._wheel_clock_trial = True
 
     def spawn(self, command, name):
+        if name == 'controller_server' and self.lane_prototype:
+            self.capture_server_world()
+        if self.lane_prototype and name in ('controller_server', 'behavior_server'):
+            command = ['/usr/bin/taskset', '-c', '2', *command]
         if name == 'simulation':
             if self.track_clock_wait:
                 self.env['D_SELECTOR_TIMING_ROOT'] = str(self.folder)
                 command = [*command, 'experimental_track_clock_wait:=true']
+                if self.lane_prototype:
+                    self.env['D_SELECTOR_WITH_CLOCK'] = '1'
+                    command.append('experimental_two_tick_wait:=true')
             if self._wheel_clock_trial:
                 command = [*command[:2], str(self.clock_authority), *command[3:]]
             command = [*command, 'imu_config:='+str(self.imu_config), 'sim_params_file:='+str(self.sim_config)]
         return super().spawn(command, name)
+
+    def capture_server_world(self):
+        # The sensor launcher generates another SDF and removes it at exit.
+        server = json.loads((self.folder/'server-command.json').read_text())
+        world, = [Path(arg) for arg in server if arg.endswith('.sdf')]
+        saved = self.folder/'server-world.sdf'
+        shutil.copyfile(world, saved)
+        physics = ET.parse(saved).find('world/physics')
+        assert float(physics.findtext('real_time_factor')) == .65
+        assert float(physics.findtext('max_step_size')) == .001
 
     def enriched(self, m):
         super().enriched(m)
@@ -176,6 +214,25 @@ class WheelRig(PivotRig):
         self.cloud_manifest.append(dict(file=name, stamp_ns=stamp, sha256=hashlib.sha256(data).hexdigest()))
 
     def inspect(self):
+        if self.lane_prototype:
+            masks = {'harness': sorted(os.sched_getaffinity(0))}
+            selector = json.loads((self.folder/'selector-identity.json').read_text())
+            masks['command_selector'] = sorted(os.sched_getaffinity(selector['pid']))
+            for process in self.processes:
+                if process.args[:3] == ['/usr/bin/taskset', '-c', '2']:
+                    masks[Path(process.args[3]).name] = sorted(os.sched_getaffinity(process.pid))
+            for proc in Path('/proc').glob('[0-9]*'):
+                try:
+                    args = (proc/'cmdline').read_bytes().split(b'\0')
+                    if b'G2_RUN_ROOT='+os.fsencode(self.folder) not in (proc/'environ').read_bytes().split(b'\0'):
+                        continue
+                    for name in ('rover_clock_bridge','rover_imu_bridge','rover_lidar_bridge','rover_point_lio'):
+                        if ('__node:='+name).encode() in args:
+                            assert name not in masks
+                            masks[name] = sorted(os.sched_getaffinity(int(proc.name)))
+                except (FileNotFoundError, PermissionError, ProcessLookupError):
+                    continue
+            (self.folder/'cpu-affinity.json').write_text(json.dumps(masks, indent=2))
         if self.track_clock_wait:
             from clock_bridge_trial import verify_selector
             manifest = json.loads((self.folder/'clock-bridge-manifest.json').read_text())
@@ -207,6 +264,11 @@ class WheelRig(PivotRig):
         (self.folder/'hardware-interfaces.json').write_text(json.dumps(message_to_ordereddict(hardware),indent=2))
         controller=parameters('/diff_drive_controller','controller-parameters')
         estimator=parameters('/rover_point_lio','estimator-parameters')
+        if self.lane_prototype and getattr(self, 'servers_started', False) and 'D_GOAL_ENTRY_PREFIX' in os.environ:
+            from goal_entry_trial import verify_live
+            server, = [p for p in self.processes if p.args[:3] == ['/usr/bin/taskset', '-c', '2']
+                       and Path(p.args[3]).name == 'controller_server']
+            verify_live(server, manifest['selector']['prototype']['goal_entry'], parameters)
         robot = ET.fromstring(self.description[-1])
         expected = ET.parse(self.folder/'expected-model.urdf').getroot()
         assert {j.get('name') for j in robot.findall('ros2_control/joint')} == {
@@ -236,11 +298,13 @@ class WheelRig(PivotRig):
     def audit_clock_process(self, node_name='rover_clock_bridge', stem='clock'):
         result = []
         for proc in Path('/proc').glob('[0-9]*'):
+            matched = False
             try:
                 command = (proc/'cmdline').read_bytes().replace(b'\0',b' ').decode()
                 binary = 'pointlio_mapping' if stem == 'intake' else 'parameter_bridge'
                 if binary not in command or '__node:='+node_name not in command:
                     continue
+                matched = True
                 executable = (proc/'exe').resolve()
                 maps = (proc/'maps').read_text()
                 libraries = {line.split()[-1] for line in maps.splitlines()
@@ -254,9 +318,12 @@ class WheelRig(PivotRig):
                         'RMW_FASTRTPS_USE_QOS_FROM_XML','FASTRTPS_DEFAULT_PROFILES_FILE',
                         'FASTDDS_DEFAULT_PROFILES_FILE','RMW_IMPLEMENTATION','FASTDDS_BUILTIN_TRANSPORTS',
                         'ROS_AUTOMATIC_DISCOVERY_RANGE','ROS_DOMAIN_ID','LD_PRELOAD','ROVER_CLOCK_TRACE','ROVER_CLOCK_THREAD') if k in env},
-                    thread_names={task.name:(task/'comm').read_text().strip() for task in (proc/'task').iterdir()},
-                    threads={task.name:(task/'wchan').read_text() for task in (proc/'task').iterdir()}))
-            except (OSError, UnicodeError):
+                    **thread_snapshot(proc)))
+            except (OSError, UnicodeError, RuntimeError) as exc:
+                if matched:
+                    with (self.folder/(stem+'-audit-errors.jsonl')).open('a') as log:
+                        print(json.dumps(dict(pid=int(proc.name), error=repr(exc))), file=log)
+                    raise
                 continue
         (self.folder/(stem+'-process-audit.json')).write_text(json.dumps(result,indent=2)+'\n')
 
@@ -297,8 +364,24 @@ def main():
     parser.add_argument('--estimator-participant-profile', type=Path,
                         help='opt-in tested Point-LIO participant profile, requires all bridge profiles')
     parser.add_argument('--experimental-track-clock-wait', action='store_true')
+    parser.add_argument('--experimental-lane-prototype', action='store_true',
+                        help='0.65x Gazebo pacing, two-tick track wait and 15 mm/s final settling')
     parser.add_argument('--companion-fidelity-reports', type=Path, nargs=2)
     args = parser.parse_args()
+    if 'D_GOAL_ENTRY_PREFIX' in os.environ and not (
+            args.experimental_lane_prototype and args.stage in ('fidelity', 'lane')):
+        parser.error('goal entry is restricted to prototype qualification and a single lane')
+    if args.experimental_lane_prototype and not (
+            args.experimental_track_clock_wait and args.clock_bridge_prefix
+            and args.clock_participant_profile and args.estimator_participant_profile
+            and (args.stage == 'fidelity' or args.candidate)):
+        parser.error('prototype requires clock wait, four profiles and aiding for motion')
+    if args.experimental_lane_prototype:
+        if os.sched_getaffinity(0) != {0,1,2,3} or not os.access('/usr/bin/taskset', os.X_OK):
+            parser.error('prototype requires the four-CPU Gazebo fixture and taskset')
+        # Only this test process and its children inherit the restricted set.
+        # Reserve CPU 2 for the clock, selector and Nav2 and CPU 3 for Point-LIO.
+        os.sched_setaffinity(0, {0,1})
     sensors = (args.imu_participant_profile, args.lidar_participant_profile)
     if args.experimental_track_clock_wait:
         assert args.estimator_participant_profile, 'selector experiment requires all four profiles'
@@ -325,7 +408,8 @@ def main():
         from clock_bridge_trial import require_qualified_configuration
         require_qualified_configuration(fidelity.get('clock_bridge'),args.clock_bridge_prefix,
                                         args.clock_participant_profile,*sensors,args.estimator_participant_profile,
-                                        track_clock_wait=args.experimental_track_clock_wait)
+                                        track_clock_wait=args.experimental_track_clock_wait,
+                                        lane_prototype=args.experimental_lane_prototype)
         if any(sensors):
             from clock_bridge_trial import require_stationary_set
             assert args.companion_fidelity_reports, 'require one control and two aided reports'
@@ -337,34 +421,69 @@ def main():
             assert lane['estimator_sha256'] == fidelity['estimator_sha256']
             assert lane['collection']['candidate'] == args.candidate
             assert lane.get('clock_bridge') == fidelity.get('clock_bridge'), 'lane used a different clock configuration'
+            if args.experimental_lane_prototype:
+                from score_lane_prototype import score
+                base = args.fidelity_report.resolve().parent
+                assert args.lane_report.resolve() == Path(str(base)+'-lane1')/'qualified-score.json'
+                for suffix in ('-lane1', '-lane2'):
+                    trial = Path(str(base)+suffix)
+                    assert json.loads((trial/'qualified-score.json').read_text())['clock_bridge'] == fidelity['clock_bridge']
+                    assert score(trial)['status'] == 'PASS', 'two passing lane observations required'
+    if args.experimental_lane_prototype:
+        from feedback_window import defer_full_collection
+        with defer_full_collection():
+            return collect_attempt(args, sensors)
+    return collect_attempt(args, sensors)
+
+
+def collect_attempt(args, sensors):
     rig = WheelRig(args.output, args.estimator_prefix, args.candidate, args.observer, args.estimator_source,
                    clock_bridge_prefix=args.clock_bridge_prefix,clock_participant_profile=args.clock_participant_profile,
                    imu_participant_profile=sensors[0], lidar_participant_profile=sensors[1],
                    estimator_participant_profile=args.estimator_participant_profile,
-                   track_clock_wait=args.experimental_track_clock_wait)
+                   track_clock_wait=args.experimental_track_clock_wait,
+                   lane_prototype=args.experimental_lane_prototype)
     report = dict(status='INCOMPLETE', stage=args.stage, candidate=args.candidate, phases=[])
+    rig.defer_shutdown_snapshot = args.experimental_lane_prototype or (
+        args.experimental_track_clock_wait and args.stage == 'fidelity')
     def mark(name):
         report['phases'].append(dict(name=name, ros_ns=rig.now_ns, monotonic_ns=time.monotonic_ns()))
     try:
         rig.start(start_actions=args.stage != 'fidelity')
+        if args.experimental_lane_prototype and args.stage == 'fidelity':
+            rig.capture_server_world()
         rig.inspect()
         rig.until(rig.initial_ready, rig.config.settle_timeout_s)
         mark('validation_start')
+        if args.experimental_lane_prototype and args.stage != 'fidelity':
+            checks = {}
+            for line in (args.output.parent/'live-checks.jsonl').read_text().splitlines():
+                checks.update(json.loads(line))
+            assert set(checks) == {'rover_clock_bridge','rover_imu_bridge',
+                                   'rover_lidar_bridge','rover_point_lio'}
+            assert all(r['verified_ns'] < report['phases'][0]['monotonic_ns']
+                       and Path('/proc',str(r['pid']),'exe').resolve() == Path(r['exe'])
+                       for r in checks.values())
+            assert not (args.output.parent/'identity-failure.txt').exists()
         if args.stage == 'fidelity':
             assert not rig.call('status')['armed']
             rig.pump(10.)
         elif args.stage == 'lane':
-            # Original first translation and guards, expressed as a one-lane
-            # route to stop the unmodified SegmentTracker dispatching a Spin.
+            # Bind only the first translation. A prototype cannot dispatch a Spin.
             cfg = load_route_config(ROOT/'config/navigation/lawnmower_fixture.yaml')
             route = rig.prepare(replace(cfg.parameters, lane_count=1))
             report['reference_stamp_ns'] = route.reference.stamp_ns
             report['physical_target_in_initial_body'] = [cfg.parameters.lane_length_m, 0., 0.]
             assert type(rig.tracker) is SegmentTracker
+            if args.experimental_lane_prototype:
+                assert len(route.segments) == 1 and cfg.parameters.lane_length_m == 2.4
+                assert not (args.output.parent/'identity-failure.txt').exists()
             rig.begin()
             rig.until(lambda: rig.tracker.phase in ('COMPLETE','FAULT'), 60)
             report['tracking'] = dict(phase=rig.tracker.phase, reason=rig.tracker.reason,
                 stopped=rig.tracker.stop_verified, actions=list(rig.port.results))
+            if args.experimental_lane_prototype:
+                report['prototype_dwell'] = rig.tracker.accepted_dwell
             assert not any(r['kind']=='spin' for r in rig.requests)
             mark('zero_request')
             rig.pump(6.)
@@ -384,10 +503,18 @@ def main():
             mark('zero_request')
             rig.pump(6.)
         mark('validation_end')
+        if args.experimental_lane_prototype and args.stage != 'fidelity':
+            from feedback_window import observation
+            report['observation'] = observation(report['phases'], rig.poses, rig.states)
+            if not report['observation']['valid'] and rig.tracker.phase == 'COMPLETE':
+                raise RuntimeError('incomplete or stale post-stop observation')
         report['status'] = 'COLLECTED'
     except Exception as exc:
         report.update(status='FAILED', reason=str(exc), error_type=type(exc).__name__)
     finally:
+        if args.experimental_lane_prototype and rig.tracker is not None:
+            report['tracking'] = dict(phase=rig.tracker.phase, reason=rig.tracker.reason,
+                stopped=rig.tracker.stop_verified, actions=list(rig.port.results))
         if any(sensors):
             try:
                 rig.audit_clock_process()
@@ -395,10 +522,20 @@ def main():
                 rig.audit_clock_process('rover_lidar_bridge','lidar-publish')
                 rig.audit_clock_process('rover_point_lio','intake')
                 rig.clock_endpoints('lidar-endpoints-final','/lidar/points')
+                if rig.defer_shutdown_snapshot and report['status'] == 'COLLECTED':
+                    status = rig.call('status')
+                    # Revoke retains the last selected source. No action may
+                    # remain bound, and stationary runs never select a source.
+                    assert not status['armed'] and status['pending_action'] is None, status
+                    if args.stage == 'fidelity':
+                        assert status['source'] == 'disarmed', status
             except Exception as exc:
                 report.update(status='FAILED', audit_error=str(exc))
         rig.native.unsubscribe('/imu/data')
         rig.close()
+        if args.experimental_track_clock_wait and any(
+                'revoke_error' in item or 'lifecycle_error' in item for item in rig.cleanup):
+            report.update(status='FAILED', cleanup_error='authority or lifecycle teardown failed')
         (rig.folder/'summary.json').write_text(json.dumps(report, indent=2)+'\n')
         print(json.dumps(report, indent=2))
     if report['status'] != 'COLLECTED':
