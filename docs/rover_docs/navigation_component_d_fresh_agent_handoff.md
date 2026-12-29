@@ -1,15 +1,47 @@
 # Navigation Component D — fresh-agent handoff
 
-December 28, 2026 · Gazebo only · **Paused for review, incomplete**
+## Current scope
+
+**December 29, 2026 · Wheel-only Gazebo milestone complete.** Two disarmed
+checks, both 2.4 m trials, isolated left and right turns and one complete
+three-lane route passed the functional gate on manifest `13e460afbe59`.
+All five translations, four turns and nine physical stops were verified.
+No uncommanded motion was detected. Physical accuracy missed both 100 mm
+limits with 1.204 m endpoint error and 1.040 m p95 cross-track error.
+Only the lane had a same-setup confirmation.
+
+The saved results are in `Rover/artifacts/navigation/wheel-demo-20261229T0930Z/`.
+Read `verification.json` and `route-13e460afbe59/{score,command-audit}.json`.
+The first route failed dwell timing in `wheel-demo-20261229T010251Z`.
+The next attempt stopped before arming on stale feedback in
+`wheel-demo-20261229T0925Z`. All three batches are retained. The
+container is stopped and roughly 935 MiB was free at closeout.
+
+Use the [wheel-only demo report and exact commands](navigation_component_d_wheel_report.md)
+for the [approved flat-world prototype](navigation_component_d_wheel_demo.md).
+Keep the original sensor-integrated Component D gate open. The CPU
+placement decision below applies only to a return to Point-LIO.
+
+Work from `/home/adi-sath/Payload26_27`, branch `navigation`, HEAD
+`aacfabb` at the wheel experiment. Keep the new test files under
+`Rover/tests/navigation/` and every ignored directory under
+`Rover/artifacts/navigation/`. The existing workspace install, local
+clock bridge and the Jazzy container `thirsty_easley` are needed.
+Check disk space before starting. Use a fresh output name for every
+new batch and never overwrite recordings.
+
+## Historical sensor-integrated checkpoint
+
+December 28, 2026 · **Paused for review, incomplete**
 
 The user approved the Gazebo-only zero-on-entry controller and gated
 lane trials. It is implemented. Five fresh stationary batches failed
-before a drive could qualify. The latest **drive** is still the previous
+before an integrated drive could qualify. The latest **integrated drive** is still the previous
 controller's progress fault. **The next decision is whether to test the
 Python recorder on CPU 3 with Point-LIO instead of CPUs 0–1 with Gazebo.**
 Keep the existing split unless the user explicitly approves that change.
 
-## Start here
+### Original integrated workspace and references
 
 1. Use the existing working tree at `/home/adi-sath/Payload26_27`, branch
    `navigation`, HEAD `b2a15976ca3180135706d65ca5302c0243c97517` at handoff.
@@ -29,7 +61,7 @@ Keep the existing split unless the user explicitly approves that change.
    instructions before acting. With no new approval, stay read-only.
    The existing goal remains paused. Do not create a duplicate goal.
 
-## Verify the goal-entry experiment without launching anything
+## Verify the integrated goal-entry experiment without launching anything
 
 Run from the repository root. The artifact names use UTC.
 The controller is in `Rover/tests/navigation/goal_entry/`. The opt-in
@@ -72,7 +104,7 @@ PY
 
 The Nav2 server loaded the plugin on the isolated domain 218 fixture
 without any action requests. The five batches only recorded disarmed
-Gazebo runs. No lane score exists for the new plugin. The first and fourth
+Gazebo runs. No integrated lane score exists for the new plugin. The first and fourth
 batches lost wheel updates. Three others fell short of five simulated
 seconds on the control. The first batch also fell short on aided 2.
 All failed data and the separate disarmed CPU profile are retained.
@@ -185,7 +217,7 @@ Paths below are relative to `Rover/`. Keep production defaults off.
   `tests/navigation/fixtures/{clock,imu,lidar,estimator}_loopback_udp.xml`.
   No GPS dependency or additional LiDAR investigation is needed here.
 
-## Pending decision and execution sequence
+## Pending decision and execution sequence for sensor integration only
 
 **Approved and implemented in the opt-in plugin.** Once the final lane's estimated
 pose is inside the existing position and heading tolerances, have the
@@ -235,16 +267,10 @@ and the existing local discovery settings. Check space first. Roughly
 ## Starter prompt for a fresh agent
 
 ```text
-Continue Navigation Component D in the existing dirty checkout. Read
-docs/rover_docs/navigation_component_d_fresh_agent_handoff.md and the
-linked latest evidence first. Run the read-only checkpoint verification.
-The goal is a repeatable Gazebo prototype. Preserve every recording and
-production default. The zero-on-entry plugin was
-approved and built but never qualified for driving. Check for approval
-to move the Python recorder to CPU 3 with Point-LIO. Without approval,
-stay read-only. If approved, retain the normal warning callbacks, pin
-and verify the new placement, preserve every other CPU assignment and
-limit, and require fresh qualification before a single 2.4 m lane.
-Investigate any failed guard before retrying. Only a full pass permits
-one same-setup confirmation. Pause for review before turns.
+Read docs/rover_docs/navigation_component_d_wheel_report.md and the
+current section of navigation_component_d_fresh_agent_handoff.md.
+Verify the recorded results first. Preserve the workspace, defaults and
+all prior recordings. Keep the wheel-only demo and integrated scores
+separate. Never use simulator truth online. Only resume Point-LIO if
+requested, and get approval before changing its recorder placement.
 ```
