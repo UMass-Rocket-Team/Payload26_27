@@ -22,6 +22,7 @@ from rclpy.context import Context
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.qos import qos_profile_sensor_data, QoSProfile, DurabilityPolicy
 from rosgraph_msgs.msg import Clock
+from rover_map_bridge.msg import Snapshot
 from sensor_msgs.msg import JointState, PointCloud2
 import yaml
 
@@ -188,22 +189,28 @@ def test_pipeline_faults_empty_output_loss_recovery_and_logs(tmp_path):
 def test_pause_recovery_then_clock_rewind_latches_without_new_marking(tmp_path):
     r=HealthRig(tmp_path)
     try:
+        snapshots=[]
+        r.node.create_subscription(Snapshot,'/perception/map_snapshot',snapshots.append,10)
         r.healthy()
+        r.until(lambda:snapshots and snapshots[-1].valid)
         r.raw_on=False;r.pump(.1)  # Drain empty fixture outputs before placing the retained target.
         r.cloud([(1.01,.21,.03)])
         r.until(lambda:r.lethal_near(1.01,.21))
         r.pause(.8)
+        assert not snapshots[-1].valid
         assert r.state()=='UNAVAILABLE' and r.state('perception/costmap')=='UNAVAILABLE'
         assert r.lethal_near(1.01,.21)
         updates=int(values(r.status('perception/costmap'))['updates_total'])
         r.pause(.4)
         assert int(values(r.status('perception/costmap'))['updates_total'])==updates
         r.healthy()
+        r.until(lambda:snapshots[-1].valid)
         # Rewind is latched even if time jumps forwards again between scans.
         r.raw_on=False
         r.now=1.;r.pump(.15)
         r.now=20.;r.pump(.15)
         r.raw_on=True;r.pump(.8)
+        assert not snapshots[-1].valid
         assert r.state()=='UNAVAILABLE' and r.state('perception/costmap')=='UNAVAILABLE'
         assert 'clock_rewound' in r.status().message
         before=len(r.obstacles)
@@ -265,7 +272,7 @@ def test_costmap_startup_without_clock_or_tf_remains_responsive(tmp_path):
         future=client.call_async(GetState.Request());until(future.done)
         assert future.result().current_state.id==3  # Active, no blocking ROS-time TF wait.
         until(lambda:bool(maps))
-        assert set(maps[-1].data)=={-1}
+        assert set(maps[-1].data)=={0}
         assert all(values(s).get('updates_total')=='0' for m in diagnostics for s in m.status)
         (tmp_path/'startup-evidence.json').write_text(json.dumps([
             {'reason':s.message,'state':values(s)['state']} for m in diagnostics for s in m.status],indent=2)+'\n')

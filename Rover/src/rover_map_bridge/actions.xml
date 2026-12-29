@@ -1,0 +1,8 @@
+<library path="map_actions">
+  <class type="rover_map_bridge::SnapshotSpin" base_class_type="nav2_core::Behavior">
+    <description>Spin with one immutable snapshot per cycle.</description>
+  </class>
+  <class type="rover_map_bridge::SnapshotController" base_class_type="nav2_core::Controller">
+    <description>Regulated Pure Pursuit with a generation-bound command output.</description>
+  </class>
+</library>

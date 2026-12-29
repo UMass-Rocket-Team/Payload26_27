@@ -93,5 +93,6 @@ class CostmapAudit:
         # Preserve every denominator and miss even if a gate fails.
         assert checked>20 and matched/checked>.95, f'Recent marking is not reaching the live costmap: {matched}/{checked}'
         assert max(x['lethal'] for x in occupancy)>0 and max(x['inflated'] for x in occupancy)>0
-        assert all(x['free']==0 for x in occupancy),'Conservative prototype invented free-space evidence'
+        assert all(x['unknown']==0 for x in occupancy),'Unmarked cells should default to free'
+        assert any(x['free']>0 for x in occupancy)
         return report

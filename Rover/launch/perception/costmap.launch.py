@@ -41,9 +41,16 @@ def parameters(costmap_config,perception_config,lidar_config,imu_config):
     if config['update_frequency']>50: raise ValueError('Update rate exceeds guarded host timer rate')
     if config['width']*config['height']/config['resolution']**2>4_000_000: raise ValueError('Costmap exceeds prototype cell budget')
     if config['global_frame']!='odom' or config['robot_base_frame']!='base_link': raise ValueError('Unsupported frame contract')
-    if not config['rolling_window'] or not config['track_unknown_space']: raise ValueError('Rolling unknown-space map required')
+    if not config['rolling_window'] or not isinstance(config['track_unknown_space'], bool):
+        raise ValueError('Rolling map and boolean unknown-space policy required')
+    # The shared YAML is also a pinned wheel-demo input. Apply the navigation
+    # policy here so both the public map and raw snapshots start unmarked cells free.
+    config['track_unknown_space'] = False
     if config['plugins']!=['obstacle_layer','inflation_layer']: raise ValueError('Only approved obstacle/inflation layers are supported')
     obstacle=config['obstacle_layer']
+    if obstacle['plugin'] != 'nav2_costmap_2d::ObstacleLayer':
+        raise ValueError('Only stock obstacle marking is supported')
+    obstacle['plugin'] = 'rover_map_bridge::AuditedObstacleLayer'
     if any(obstacle[source]['clearing'] for source in ['marking','clearing']) or obstacle['footprint_clearing_enabled']:
         raise ValueError('Clearing remains gated on 3D pass-over validation')
     if not obstacle['marking']['marking'] or obstacle['clearing']['marking']:

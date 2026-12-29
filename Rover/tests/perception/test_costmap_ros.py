@@ -19,6 +19,7 @@ from geometry_msgs.msg import TransformStamped
 from lifecycle_msgs.srv import ChangeState
 from nav_msgs.msg import OccupancyGrid
 from rosgraph_msgs.msg import Clock
+from rover_map_bridge.msg import Snapshot
 from sensor_msgs.msg import PointCloud2,PointField
 from tf2_ros import TransformBroadcaster,StaticTransformBroadcaster
 import yaml
@@ -144,16 +145,55 @@ class Rig:
         assert self.process.returncode==0
 
 
-def test_conservative_map_lifecycle_motion_drift_and_persistence(tmp_path):
+def test_snapshot_follows_guarded_marking_and_expires(tmp_path):
+    r=Rig(tmp_path)
+    try:
+        snapshots=[]
+        r.node.create_subscription(Snapshot,'/perception/map_snapshot',snapshots.append,10)
+        r.until(lambda:r.node.count_subscribers('/perception/map_snapshot')>0)
+        r.pump(.4)
+        assert not any(s.valid for s in snapshots)
+        def acquire(points):
+            cloud=r.cloud(points)
+            r.until(lambda: snapshots and snapshots[-1].valid and
+                    snapshots[-1].observation_stamp==cloud.header.stamp)
+            return snapshots[-1]
+        free=acquire([])
+        assert len(free.cells)==600*600 and set(free.cells)=={0}
+        assert free.pose.header.frame_id=='odom' and free.base_frame=='base_link'
+        assert len(free.padded_footprint)>4
+        marked=acquire([(1.01,.21,.03)])
+        assert marked.epoch==free.epoch and marked.generation>free.generation
+        assert 254 in marked.cells and 253 in marked.cells
+        assert any(0<cell<253 for cell in marked.cells)
+        assert 255 not in marked.cells
+        r.until(lambda:not snapshots[-1].valid)
+        assert snapshots[-1].generation>marked.generation
+        assert r.lethal_near(1.01,.21)
+        r.pose=[.4,0.,0.,0.]
+        shifted=acquire([])
+        assert shifted.origin_x>marked.origin_x and 254 in shifted.cells
+        r.publish_pose_tf=False
+        for _ in range(6):
+            r.cloud([])
+            r.pump(.1)
+        assert not snapshots[-1].valid
+    finally:r.close()
+
+
+def test_map_lifecycle_motion_drift_and_persistence(tmp_path):
     r=Rig(tmp_path)
     try:
         grid=r.maps[-1]
         assert grid.header.frame_id=='odom' and grid.info.width==600 and grid.info.resolution==pytest.approx(.02)
-        assert set(grid.data)=={-1},'Initial map must be wholly unknown'
+        assert set(grid.data)=={0},'Unmarked cells start free'
         r.cloud([(1.01,.21,.03)])
         r.until(lambda:r.lethal_near(1.01,.21))
         assert 0<r.cost(1.01+.12,.21)<100,'Graded inflation missing'
-        assert r.cost(3.,3.)==-1
+        assert r.cost(3.,3.)==0
+        assert r.cost(3.01,.21)==0
+        r.cloud([(3.01,.21,.03)])
+        r.until(lambda:r.lethal_near(3.01,.21))
         # Missing/occluded/physically removed target: no new evidence clears it.
         for _ in range(5):r.cloud([]);r.cloud([],clearing=True);r.pump(.12)
         assert r.lethal_near(1.01,.21)
@@ -172,7 +212,7 @@ def test_conservative_map_lifecycle_motion_drift_and_persistence(tmp_path):
         # Evict from rolling window, then return. Positive persistence prevents
         # Nav2 from replaying its last old cloud and resurrecting evicted cells.
         r.pose=[20.,0.,0.,0.];r.cloud([]);r.pump(.7);assert r.cost(1.01,.21) is None
-        r.pose=[0.,0.,0.,0.];r.cloud([]);r.pump(.7);assert r.cost(1.01,.21)==-1
+        r.pose=[0.,0.,0.,0.];r.cloud([]);r.pump(.7);assert r.cost(1.01,.21)==0
         assert not r.lethal_near(2.51,.81)
         # Delayed internal observation is purged, not marked at receipt time.
         r.cloud([(1.01,.21,.03)],age=2.);r.pump(.4);assert not r.lethal_near(1.01,.21)

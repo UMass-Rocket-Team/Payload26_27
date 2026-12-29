@@ -1,0 +1,8 @@
+<library path="map_layers">
+  <class type="rover_map_bridge::AuditedObstacleLayer" base_class_type="nav2_costmap_2d::Layer">
+    <description>Stock obstacle layer with a marking-buffer timestamp audit.</description>
+  </class>
+  <class type="rover_map_bridge::SnapshotLayer" base_class_type="nav2_costmap_2d::Layer">
+    <description>Full raw snapshot mirror for a fixed-size controller costmap.</description>
+  </class>
+</library>

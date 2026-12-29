@@ -2,6 +2,9 @@
 
 ## Current scope
 
+For the next navigation component, use the [D to E0 handoff](navigation_component_e0_fresh_agent_handoff.md).
+It includes the current workspace checkpoint and a read-only verification command.
+
 **December 29, 2026 · Wheel-only Gazebo milestone complete.** Two disarmed
 checks, both 2.4 m trials, isolated left and right turns and one complete
 three-lane route passed the functional gate on manifest `13e460afbe59`.

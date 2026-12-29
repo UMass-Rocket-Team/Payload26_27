@@ -130,6 +130,8 @@ class PerceptionNode : public rclcpp::Node {
         health_->values["costmap_reason"] = s.message;
         publish_health();
       });
+    pipeline_status_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>(
+      "/perception/pipeline_status", rclcpp::QoS(1));
     health_timer_ = create_wall_timer(std::chrono::milliseconds(50), [this] { publish_health(); });
     RCLCPP_INFO(get_logger(), "LiDAR preprocessing ready; %zu volumes, range %.3f-%.3f m, nominal ground z=%.6f m",
                 volumes_.size(), minimum_, maximum_, -support_height_);
@@ -346,6 +348,16 @@ class PerceptionNode : public rclcpp::Node {
         v.value = costmap_level_ == status.ERROR ? "UNAVAILABLE" : "DEGRADED";
     }
     health_output_->publish(status, now);
+    // Keep transition logging and /diagnostics throttled. Navigation needs
+    // the current evidence ages even while the pipeline remains healthy.
+    const auto steady = Steady::now();
+    if (pipeline_status_->get_subscription_count() && steady - last_status_ >= std::chrono::milliseconds(50)) {
+      diagnostic_msgs::msg::DiagnosticArray message;
+      message.header.stamp = now;
+      message.status.push_back(status);
+      pipeline_status_->publish(message);
+      last_status_ = steady;
+    }
   }
 
   void report(const rp::Scan &scan, Steady::time_point start, double tf_ms, double filter_ms) {
@@ -437,6 +449,8 @@ class PerceptionNode : public rclcpp::Node {
   rclcpp::TimerBase::SharedPtr health_timer_;
   rclcpp::JumpHandler::SharedPtr clock_jump_;
   rclcpp::Subscription<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr costmap_health_;
+  rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr pipeline_status_;
+  Steady::time_point last_status_;
   std::vector<rp::Volume> volumes_;
   rp::ClassifierConfig classifier_;
   rp::Classification classification_;

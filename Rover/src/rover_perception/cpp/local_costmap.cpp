@@ -10,6 +10,7 @@
 #include <lifecycle_msgs/msg/state.hpp>
 #include <nav2_costmap_2d/costmap_2d_ros.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include "rover_map_bridge/layers.hpp"
 
 namespace rp = rover_perception;
 namespace {
@@ -18,6 +19,7 @@ void stop(int) { stopping = 1; }
 }
 
 class LocalCostmap : public nav2_costmap_2d::Costmap2DROS {
+  using Snapshot = rover_map_bridge::msg::Snapshot;
  public:
   LocalCostmap() : Costmap2DROS(rclcpp::NodeOptions().use_clock_thread(false)) {
     warning_ = declare_parameter<double>("health.warning_sec", .3);
@@ -36,6 +38,7 @@ class LocalCostmap : public nav2_costmap_2d::Costmap2DROS {
     output_ = std::make_unique<rp::HealthOutput>(*this);
     status_pub_ = rclcpp::create_publisher<diagnostic_msgs::msg::DiagnosticArray>(
       *this, "/perception/costmap_status", rclcpp::QoS(1));
+    snapshot_pub_ = rclcpp::create_publisher<Snapshot>(*this, "/perception/map_snapshot", rclcpp::QoS(1));
     for (int i = 0; i < 2; ++i) {
       const std::string role = i ? "clearing" : "marking";
       gated_[i] = rclcpp::create_publisher<sensor_msgs::msg::PointCloud2>(
@@ -61,6 +64,11 @@ class LocalCostmap : public nav2_costmap_2d::Costmap2DROS {
     // destructor's cancel cannot race ahead of spin and then join forever.
     while (!executor_->is_spinning()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     executor_thread_.reset();
+    marking_layer_.reset();
+    for (const auto &plugin : *layered_costmap_->getPlugins()) {
+      if (auto layer = std::dynamic_pointer_cast<rover_map_bridge::AuditedObstacleLayer>(plugin))
+        marking_layer_ = layer;
+    }
     if (!std::isfinite(map_update_frequency_) || map_update_frequency_ <= 0 || map_update_frequency_ > 50 ||
         !std::isfinite(map_publish_frequency_) || map_publish_frequency_ <= 0 ||
         map_publish_frequency_ > map_update_frequency_)
@@ -87,17 +95,26 @@ class LocalCostmap : public nav2_costmap_2d::Costmap2DROS {
     for (auto &plugin : *layered_costmap_->getPlugins()) plugin->activate();
     stopped_ = false; stop_updates_ = false; active_ = true;
     active_ros_ = now().nanoseconds();
+    epoch_ = rclcpp::Clock(RCL_SYSTEM_TIME).now().nanoseconds();
+    generation_ = 0;
+    initialized_ = false;
+    pending_[0].clear();
+    pending_[1].clear();
+    forwarded_stamp_[0] = forwarded_stamp_[1] = 0;
+    last_forwarded_ = -INFINITY;
+    revoke_snapshot();
     dyn_params_handler = add_on_set_parameters_callback([](const auto &) {
       rcl_interfaces::msg::SetParametersResult result;
       result.successful = false; result.reason = "Restart perception to change its validated configuration";
       return result;
     });
-    publish_grid();  // Initial unknown grid is not evidence or a completed update.
+    publish_grid();  // The startup grid is display-only until a guarded update completes.
     return nav2_util::CallbackReturn::SUCCESS;
   }
 
   nav2_util::CallbackReturn on_deactivate(const rclcpp_lifecycle::State &) override {
     active_ = false;
+    revoke_snapshot();
     remove_on_set_parameters_callback(dyn_params_handler.get()); dyn_params_handler.reset();
     stop();
     footprint_pub_->on_deactivate(); costmap_publisher_->on_deactivate();
@@ -113,6 +130,46 @@ class LocalCostmap : public nav2_costmap_2d::Costmap2DROS {
   }
 
  private:
+  void revoke_snapshot() {
+    Snapshot message;
+    message.epoch = epoch_;
+    message.generation = ++generation_;
+    snapshot_pub_->publish(message);
+    snapshot_valid_ = false;
+  }
+
+  void publish_snapshot(const geometry_msgs::msg::PoseStamped &pose, const rclcpp::Time &update,
+                        int64_t buffered_stamp) {
+    if (!marking_layer_ || !isCurrent() || health_->status().level != diagnostic_msgs::msg::DiagnosticStatus::OK ||
+        buffered_stamp <= active_ros_ || buffered_stamp != forwarded_stamp_[0] ||
+        buffered_stamp != marking_layer_->latestMarkingStamp()) {
+      if (snapshot_valid_) revoke_snapshot();
+      return;
+    }
+    Snapshot message;
+    message.epoch = epoch_;
+    message.generation = ++generation_;
+    message.valid = true;
+    message.update_stamp = update;
+    message.observation_stamp = rclcpp::Time(buffered_stamp, get_clock()->get_clock_type());
+    message.pose = pose;
+    message.base_frame = robot_base_frame_;
+    {
+      auto *grid = getCostmap();
+      std::lock_guard lock(*grid->getMutex());
+      message.width = grid->getSizeInCellsX();
+      message.height = grid->getSizeInCellsY();
+      message.resolution = grid->getResolution();
+      message.origin_x = grid->getOriginX();
+      message.origin_y = grid->getOriginY();
+      message.padded_footprint = padded_footprint_;
+      const auto *cells = grid->getCharMap();
+      message.cells.assign(cells, cells + size_t(message.width) * message.height);
+    }
+    snapshot_pub_->publish(message);
+    snapshot_valid_ = true;
+  }
+
   void receive(sensor_msgs::msg::PointCloud2::ConstSharedPtr cloud, int source) {
     health_->clock(now().nanoseconds());
     if (!active_ || health_->rewound()) return;
@@ -209,7 +266,11 @@ class LocalCostmap : public nav2_costmap_2d::Costmap2DROS {
       health_->values["localization_tf_valid"] = pose_valid ? "true" : "false";
       health_->values["last_update_blocker"] = !pose_valid ? "missing_or_stale_localization_tf" :
         fresh ? "none" : "no_fresh_observation";
-      if (fresh && steady-last_update_attempt_ >= 1./map_update_frequency_) {
+      // A forwarded cloud can still be in DDS when spin_some returns. Wait for
+      // the marking buffer rather than publishing an unconfirmed generation.
+      const bool due = fresh && steady-last_update_attempt_ >= 1./map_update_frequency_;
+      const auto buffered_stamp = due && marking_layer_ ? marking_layer_->latestMarkingStamp() : 0;
+      if (due && (!marking_layer_ || buffered_stamp == forwarded_stamp_[0])) {
         last_update_attempt_ = steady;
         // E's acquisition-age bound also gates the latest localization pose.
         // Nav2 transform_tolerance is a lookup WAIT budget, not a pose-age bound.
@@ -234,9 +295,11 @@ class LocalCostmap : public nav2_costmap_2d::Costmap2DROS {
             audited_ = forwarded_; ++observations_;
             health_->seen("observation"); health_->recovered();
           }
+          publish_snapshot(pose, ros_now, buffered_stamp);
         }
       }
-      // Keep the initial unknown grid available through transient durability;
+      if (snapshot_valid_ && (!fresh || !pose_valid)) revoke_snapshot();
+      // Keep the initial grid available through transient durability;
       // do not repeatedly stamp an uninitialized, uncentered window as current.
       if (initialized_ && rp::Health::steady()-last_grid_ >= 1./map_publish_frequency_) publish_grid();
     }
@@ -244,6 +307,8 @@ class LocalCostmap : public nav2_costmap_2d::Costmap2DROS {
   }
 
   void report() {
+    if (snapshot_valid_ && (!active_ || health_->status().level != diagnostic_msgs::msg::DiagnosticStatus::OK))
+      revoke_snapshot();
     health_->values["ingress_total"] = std::to_string(ingress_);
     health_->values["observations_total"] = std::to_string(observations_);
     health_->values["updates_total"] = std::to_string(updates_);
@@ -260,6 +325,10 @@ class LocalCostmap : public nav2_costmap_2d::Costmap2DROS {
   }
 
   bool active_ = false;
+  bool snapshot_valid_ = false;
+  uint64_t epoch_ = 0, generation_ = 0;
+  std::shared_ptr<rover_map_bridge::AuditedObstacleLayer> marking_layer_;
+  rclcpp::Publisher<Snapshot>::SharedPtr snapshot_pub_;
   double warning_, unavailable_, max_age_, future_, range_, range_min_;
   double last_ingress_ = -INFINITY, last_forwarded_ = -INFINITY, last_update_attempt_ = 0, last_grid_ = 0, last_status_ = 0;
   std::string sensor_;
