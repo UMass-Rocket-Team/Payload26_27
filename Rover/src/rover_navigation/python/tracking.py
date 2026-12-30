@@ -75,10 +75,11 @@ class SegmentTracker:
     or revoke a publisher: its stop/cancel requests need the later D/F integration.
     """
 
-    def __init__(self, session, route, config, *, prototype_final_stop=False):
+    def __init__(self, session, route, config, *, prototype_final_stop=False, supervised=False):
         if prototype_final_stop and len(route.segments) != 1:
             raise ValueError('prototype settling requires a single lane')
         self.prototype_final_stop = prototype_final_stop
+        self.supervised = supervised
         self.stop_ack = self.accepted_dwell = None
         self.session, self.route, self.config = session, route, config
         self.phase = 'IDLE'
@@ -113,12 +114,27 @@ class SegmentTracker:
 
     def acknowledge_stop(self, ros_ns, monotonic_ns):
         # Called only on successful revoke after terminal action acknowledgement.
-        if self._prototype_stop() and self.stop_ack is None:
+        if self._requires_ack() and self.stop_ack is None:
             if monotonic_ns > self._stop_deadline or ros_ns <= 0:
                 self.fault('invalid or late stop acknowledgment', monotonic_ns)
                 return
             self.stop_ack = ros_ns, monotonic_ns
             self._stationary_since = None
+
+    def _requires_ack(self):
+        return self._prototype_stop() or (
+            self.supervised and self.phase == 'STOPPING' and self.active_token is None)
+
+    def suspend_for_detour(self, monotonic_ns):
+        if not self.supervised or self.phase != 'TRACK':
+            raise ReferenceError('detours require an active supervised translation')
+        self.cancel(monotonic_ns=monotonic_ns)
+        self._after_stop = 'suspend'
+
+    def resume_segment(self, monotonic_ns):
+        if self.phase != 'SUSPENDED' or not self.stop_verified:
+            raise ReferenceError('verified suspension required')
+        self._action('follow_path', monotonic_ns)
 
     def _action(self, kind, now_ns, angle=0.0):
         if self.active_token is not None:
@@ -152,7 +168,7 @@ class SegmentTracker:
             return
         self._feedback = evidence
         limit = self.session.config.stationary_linear_mps
-        if self._prototype_stop():
+        if self._requires_ack():
             if monotonic_ns > self._stop_deadline:
                 self.fault('stop or cancellation acknowledgment deadline exceeded', monotonic_ns)
                 return
@@ -160,7 +176,8 @@ class SegmentTracker:
                     or evidence.receipt_ns <= self.stop_ack[1]):
                 self._stationary_since = None
                 return
-            limit = .015
+            if self._prototype_stop():
+                limit = .015
         stationary = (math.hypot(*evidence.linear) <= limit
                       and math.hypot(*evidence.angular) <= self.session.config.stationary_angular_radps)
         if not stationary:
@@ -174,6 +191,9 @@ class SegmentTracker:
                     return
                 if self._after_stop == 'cancelled':
                     self.phase = 'CANCELLED'
+                    return
+                if self._after_stop == 'suspend':
+                    self.phase = 'SUSPENDED'
                     return
                 try:
                     target = self.route.segments[self.segment_index].path.odom_points[-1]

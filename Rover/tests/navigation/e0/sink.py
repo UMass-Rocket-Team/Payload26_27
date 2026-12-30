@@ -118,11 +118,11 @@ class Sink:
         if self.active is not None and not self.current(self.active):
             self.revoke('expired or invalid')
 
-    def current(self, candidate):
+    def current_map(self):
         now, wall = self.now(), time.monotonic_ns()
         if (self.rewound or now < self.last_clock or wall-self.clock_wall > 250_000_000
                 or self.grid is None or self.grid != self.mirror or self.pose is None
-                or key(candidate) != key(self.grid) or self.health.get('state') != 'HEALTHY'):
+                or self.health.get('state') != 'HEALTHY'):
             return False
         grid = self.grid
         if (grid.width != 600 or grid.height != 600 or grid.resolution != .02
@@ -140,8 +140,16 @@ class Sink:
             return False
         samples = [self.health['stamp'], acquisition, stamp(grid.observation_stamp),
                    stamp(grid.pose.header.stamp), stamp(grid.update_stamp),
-                   stamp(self.pose.header.stamp), stamp(candidate.pose.header.stamp)]
+                   stamp(self.pose.header.stamp)]
         if any(t <= 0 or not -50_000_000 <= now-t <= 300_000_000 for t in samples):
+            return False
+        return True
+
+    def current(self, candidate):
+        if not self.current_map() or key(candidate) != key(self.grid):
+            return False
+        now, wall = self.now(), time.monotonic_ns()
+        if not -50_000_000 <= now-stamp(candidate.pose.header.stamp) <= 300_000_000:
             return False
         for position, q in ((candidate.pose.pose.position, candidate.pose.pose.orientation),
                             (self.pose.transform.translation, self.pose.transform.rotation)):

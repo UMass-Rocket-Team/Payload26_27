@@ -59,6 +59,14 @@ if(BUILD_TESTING)
   ament_add_pytest_test(test_health_ros "${ROVER_ROOT}/tests/perception/test_health_ros.py" TIMEOUT 100)
   ament_add_pytest_test(test_map_actions "${ROVER_ROOT}/tests/navigation/e0/test_actions.py"
     TIMEOUT 100 ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
+  find_package(pybind11_vendor REQUIRED)
+  find_package(Python3 COMPONENTS Interpreter Development.Module REQUIRED)
+  find_package(pybind11 REQUIRED)
+  pybind11_add_module(detour_fixture MODULE NO_EXTRAS "${ROVER_ROOT}/tests/navigation/e/detour_fixture.cpp")
+  target_link_libraries(detour_fixture PRIVATE rover_map_bridge::local_planner)
+  ament_add_pytest_test(test_detour_actions "${ROVER_ROOT}/tests/navigation/e/test_detour_actions.py"
+    TIMEOUT 160 ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+    APPEND_ENV PYTHONPATH=$<TARGET_FILE_DIR:detour_fixture>)
   ament_add_pytest_test(test_preprocessing_ros "${ROVER_ROOT}/tests/perception/test_preprocessing_ros.py"
     TIMEOUT 120 ENV PERCEPTION_EXECUTABLE=$<TARGET_FILE:perception_node>)
 endif()

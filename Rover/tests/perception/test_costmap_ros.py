@@ -72,6 +72,10 @@ class Rig:
                 assert future.result().success
         self.until(lambda:bool(self.maps),15)
         self.until(lambda:self.mark.get_subscription_count()>0,5)
+        # Public ingress can be ready before Nav2's internal marking
+        # subscriber. Wait for both ends before sending a one-shot cloud.
+        topic='/perception/costmap_input/marking'
+        self.until(lambda:self.node.count_publishers(topic)==1 and self.node.count_subscribers(topic)==1,5)
 
     def stamp(self,stamp,seconds=None):
         stamp.sec,stamp.nanosec=divmod(round((self.now if seconds is None else seconds)*1e9),10**9)
@@ -187,6 +191,15 @@ def test_map_lifecycle_motion_drift_and_persistence(tmp_path):
         grid=r.maps[-1]
         assert grid.header.frame_id=='odom' and grid.info.width==600 and grid.info.resolution==pytest.approx(.02)
         assert set(grid.data)=={0},'Unmarked cells start free'
+        # An initial display grid alone cannot prove that the marking
+        # buffer, sensor transform and guarded update loop are ready.
+        snapshots=[]
+        r.node.create_subscription(Snapshot,'/perception/map_snapshot',snapshots.append,10)
+        deadline=time.monotonic()+4
+        while time.monotonic()<deadline and not any(s.valid for s in snapshots):
+            r.cloud([])
+            r.pump(.1)
+        assert any(s.valid for s in snapshots)
         r.cloud([(1.01,.21,.03)])
         r.until(lambda:r.lethal_near(1.01,.21))
         assert 0<r.cost(1.01+.12,.21)<100,'Graded inflation missing'

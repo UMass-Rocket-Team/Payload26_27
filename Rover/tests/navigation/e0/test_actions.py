@@ -32,7 +32,7 @@ from sink import Sink, key
 
 
 class ActionRig(HealthRig):
-    def __init__(self, folder):
+    def __init__(self, folder, *, mirror_rate=None):
         self.obstacle = None
         self.injected = None
         super().__init__(folder)
@@ -41,13 +41,15 @@ class ActionRig(HealthRig):
         self.servers = []
         self.raw_commands = []
         self.odom = self.node.create_publisher(Odometry, NAMESPACE+'/odom', 10)
-        self.node.create_timer(.03, self.feedback)
+        self.feedback_timer = self.node.create_timer(.03, self.feedback)
         _, _, _, params, _ = profile(ROOT)
         controller = params[NAMESPACE+'/controller_server']['ros__parameters']
         controller['FollowPath']['plugin'] = 'rover_map_bridge::SnapshotController'
         grid = params[NAMESPACE+'/local_costmap/local_costmap']['ros__parameters']
         del grid['static_layer'], grid['inflation_layer']
         grid.update(plugins=['snapshot'], snapshot={'plugin': 'rover_map_bridge::SnapshotLayer'})
+        if mirror_rate is not None:
+            grid['update_frequency'] = mirror_rate
         behavior = params[NAMESPACE+'/behavior_server']['ros__parameters']
         behavior['spin']['plugin'] = 'rover_map_bridge::SnapshotSpin'
         path = folder/'actions.yaml'
@@ -109,27 +111,35 @@ class ActionRig(HealthRig):
         for server, _, _ in self.servers:
             self.transition(server, 1)
             self.transition(server, 3)
-        self.until(lambda: self.sink.grid is not None and self.sink.grid == self.sink.mirror, 5)
+        # Wait for the controller, Spin and sink to discover the snapshot
+        # stream, then require a fresh applied generation after discovery.
+        self.until(lambda: self.node.count_subscribers('/perception/map_snapshot') == 3, 5)
+        discovered = self.sink.last_key
+        self.until(lambda: self.sink.grid is not None and key(self.sink.grid) > discovered
+                   and self.sink.grid == self.sink.mirror, 5)
         assert not self.node.count_publishers('/rover/cmd_vel')
         assert not self.node.count_publishers('/diff_drive_controller/cmd_vel')
 
-    def goal(self, source):
+    def goal(self, source, *, path=None, angle=1.57, timeout=6.):
         self.sink.source = source
         if source == 'spin':
             client = ActionClient(self.node, Spin, NAMESPACE+'/spin')
-            goal = Spin.Goal(target_yaw=1.57)
-            goal.time_allowance.sec = 6
+            goal = Spin.Goal(target_yaw=float(angle))
+            self.stamp(goal.time_allowance,timeout)
         else:
             client = ActionClient(self.node, FollowPath, NAMESPACE+'/follow_path')
             goal = FollowPath.Goal(controller_id='FollowPath', goal_checker_id='stopped')
-            goal.path.header.frame_id = 'odom'
-            self.stamp(goal.path.header.stamp)
-            for x in (0., .4, .8, 1.2):
-                pose = PoseStamped()
-                pose.header = goal.path.header
-                pose.pose.position.x = x
-                pose.pose.orientation.w = 1.
-                goal.path.poses.append(pose)
+            if path is not None:
+                goal.path = path
+            else:
+                goal.path.header.frame_id = 'odom'
+                self.stamp(goal.path.header.stamp)
+                for x in (0., .4, .8, 1.2):
+                    pose = PoseStamped()
+                    pose.header = goal.path.header
+                    pose.pose.position.x = x
+                    pose.pose.orientation.w = 1.
+                    goal.path.poses.append(pose)
         self.until(client.server_is_ready, 5)
         future = client.send_goal_async(goal)
         self.until(future.done)

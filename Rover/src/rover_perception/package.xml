@@ -34,6 +34,7 @@
   <test_depend>nav_msgs</test_depend>
   <test_depend>rover_navigation</test_depend>
   <test_depend>nav2_controller</test_depend>
+  <test_depend>pybind11_vendor</test_depend>
   <test_depend>geometry_msgs</test_depend>
   <test_depend>python3-scipy</test_depend>
   <test_depend>python3-psutil</test_depend>

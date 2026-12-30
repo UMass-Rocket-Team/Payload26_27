@@ -96,6 +96,7 @@ class SnapshotSpin final : public nav2_behaviors::Spin {
 
   Result onRun(const std::shared_ptr<const SpinActionGoal> goal) override {
     if (!std::isfinite(goal->target_yaw)) return {Status::FAILED, SpinActionResult::UNKNOWN};
+    started_ = Steady::now();
     return Spin::onRun(goal);
   }
 
@@ -115,11 +116,22 @@ class SnapshotSpin final : public nav2_behaviors::Spin {
     if (remaining < 1e-6) return stop(Status::SUCCEEDED, SpinActionResult::NONE);
 
     Snapshot::ConstSharedPtr map;
+    bool awaiting_first;
     {
       std::lock_guard lock(mutex_);
       map = snapshot_;
+      awaiting_first = !rewound_ && latest_ == Key{};
     }
-    if (!map || !validSnapshot(*map, clock_->now().nanoseconds()) || !clearPivot(*map, pose))
+    const auto now = clock_->now().nanoseconds();
+    // DDS can deliver a new map just ahead of the local /clock tick. A
+    // future update can only request zero, never a candidate. Keep the
+    // acquisition and pose checks on the actual clock for every command.
+    if (awaiting_first && Steady::now()-started_ < 100ms) return hold();
+    if (map && !validSnapshot(*map, now) && validSnapshot(*map, now+50000000)) {
+      const auto stamp = rclcpp::Time(map->update_stamp,clock_->get_clock_type()).nanoseconds();
+      if (stamp > now && Steady::now()-receivedTime() < 50ms) return hold();
+    }
+    if (!map || !validSnapshot(*map, now) || !clearPivot(*map, pose))
       return stop(Status::FAILED, SpinActionResult::COLLISION_AHEAD);
     TwistStamped cmd;
     cmd.header.frame_id = robot_base_frame_;
@@ -127,6 +139,10 @@ class SnapshotSpin final : public nav2_behaviors::Spin {
     const auto speed = std::sqrt(2. * rotational_acc_lim_ * remaining);
     cmd.twist.angular.z = std::copysign(std::clamp(speed, min_rotational_vel_, max_rotational_vel_), cmd_yaw_);
     std::unique_lock lock(mutex_);
+    if (!rewound_ && snapshot_ && snapshot_ != map) {
+      lock.unlock();
+      return hold();
+    }
     if (rewound_ || snapshot_ != map || Steady::now() - received_ > 300ms) {
       lock.unlock();
       return stop(Status::FAILED, SpinActionResult::COLLISION_AHEAD);
@@ -140,13 +156,21 @@ class SnapshotSpin final : public nav2_behaviors::Spin {
   }
 
  private:
+  Steady::time_point receivedTime() {
+    std::lock_guard lock(mutex_);
+    return received_;
+  }
+  Result hold() {
+    output_->publish(CheckedCommand{});
+    return stop(Status::RUNNING, SpinActionResult::NONE);
+  }
   Result stop(Status state, uint16_t code) {
     stopRobot();
     return {state, code};
   }
   std::mutex mutex_;
   Key latest_{};
-  Steady::time_point received_;
+  Steady::time_point received_, started_;
   bool rewound_ = false;
   Snapshot::ConstSharedPtr snapshot_;
   rclcpp::JumpHandler::SharedPtr jump_;
@@ -182,7 +206,13 @@ class SnapshotController final : public Pursuit {
       return TwistStamped{};
     }
     auto cmd = Pursuit::computeVelocityCommands(pose, velocity, checker);
-    if (layer_->applied() != map) throw nav2_core::NoValidControl("Snapshot changed during pursuit");
+    // Receipt can also invalidate the pinned generation during pursuit.
+    // Discard the computed twist, just as for a pending grid on entry.
+    // A subsequent command requires a new, current applied snapshot.
+    if (layer_->applied() != map) {
+      output_->publish(CheckedCommand{});
+      return TwistStamped{};
+    }
     // RPP copies the input pose header onto a body-relative twist. The
     // server assigns the base frame later. Bind the same body frame here
     // while preserving the original acquisition stamp and server return.
