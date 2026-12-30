@@ -58,6 +58,7 @@ def observe_odometry(session, odom, transform, *, receipt_ns, localization_epoch
         session.invalidate(str(exc))
         raise ReferenceError(str(exc)) from exc
     session.observe(evidence, ros_ns=ros_ns, monotonic_ns=monotonic_ns)
+    return evidence
 
 
 def to_ros_path(session, path, *, ros_ns, monotonic_ns):

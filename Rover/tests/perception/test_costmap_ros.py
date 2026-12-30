@@ -91,8 +91,13 @@ class Rig:
             x,y,z,yaw=self.pose
             tf.transform.translation.x=x;tf.transform.translation.y=y;tf.transform.translation.z=z
             tf.transform.rotation.z=math.sin(yaw/2);tf.transform.rotation.w=math.cos(yaw/2)
-            if getattr(self,'publish_pose_tf',True):self.tf.sendTransform(tf)
+            if getattr(self,'publish_pose_tf',True):
+                self.tf.sendTransform(tf)
+                if hasattr(self, 'on_pose'):
+                    self.on_pose(tf)
             self.executor.spin_once(timeout_sec=.01)
+            if hasattr(self, 'tick_work'):
+                self.tick_work()
             # Message arrivals must not accelerate the simulated clock. Keep
             # these freshness controls approximately at real-time factor one.
             remaining=.01-(time.monotonic()-tick_started)

@@ -1,4 +1,5 @@
 #include "rover_map_bridge/layers.hpp"
+#include "rover_map_bridge/goal_source.hpp"
 #include "rover_map_bridge/msg/checked_command.hpp"
 
 #include <algorithm>
@@ -147,7 +148,9 @@ class SnapshotSpin final : public nav2_behaviors::Spin {
       lock.unlock();
       return stop(Status::FAILED, SpinActionResult::COLLISION_AHEAD);
     }
-    output_->publish(checkedCommand(*map, pose, cmd));
+    auto candidate = checkedCommand(*map, pose, cmd);
+    candidate.goal_id = action_server_->get_current_goal_id();
+    output_->publish(candidate);
     return {Status::RUNNING, SpinActionResult::NONE};
   }
 
@@ -188,12 +191,15 @@ class SnapshotController final : public Pursuit {
     const auto &plugins = *map->getLayeredCostmap()->getPlugins();
     if (plugins.size() == 1) layer_ = std::dynamic_pointer_cast<SnapshotLayer>(plugins.front());
     if (!layer_) throw nav2_core::ControllerException("Expected a sole snapshot layer");
+    source_ = std::dynamic_pointer_cast<GoalSource>(parent.lock());
     output_ = rclcpp::create_publisher<CheckedCommand>(*parent.lock(), "/navigation/e0/track", 1);
   }
 
   TwistStamped computeVelocityCommands(const PoseStamped &pose, const geometry_msgs::msg::Twist &velocity,
                                        nav2_core::GoalChecker *checker) override {
     std::lock_guard lock(*costmap_->getMutex());
+    const auto source = source_.lock();
+    const auto goal = source ? source->currentGoal() : std::array<uint8_t, 16>{};
     const auto map = layer_->applied();
     if (!freshPose(pose, node_.lock()->now().nanoseconds())) {
       output_->publish(CheckedCommand{});
@@ -218,6 +224,11 @@ class SnapshotController final : public Pursuit {
     // while preserving the original acquisition stamp and server return.
     if (cmd.header != pose.header) throw nav2_core::NoValidControl("Unexpected RPP header");
     auto candidate = checkedCommand(*map, pose, cmd);
+    if (source && (goal == std::array<uint8_t, 16>{} || goal != source->currentGoal())) {
+      output_->publish(CheckedCommand{});
+      return TwistStamped{};
+    }
+    candidate.goal_id = goal;
     candidate.command.header.frame_id = map->base_frame;
     output_->publish(candidate);
     return cmd;
@@ -225,6 +236,7 @@ class SnapshotController final : public Pursuit {
 
  private:
   std::shared_ptr<SnapshotLayer> layer_;
+  std::weak_ptr<GoalSource> source_;
   rclcpp::Publisher<CheckedCommand>::SharedPtr output_;
 };
 }  // namespace rover_map_bridge

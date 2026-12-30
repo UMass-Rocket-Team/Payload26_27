@@ -67,6 +67,18 @@ if(BUILD_TESTING)
   ament_add_pytest_test(test_detour_actions "${ROVER_ROOT}/tests/navigation/e/test_detour_actions.py"
     TIMEOUT 160 ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
     APPEND_ENV PYTHONPATH=$<TARGET_FILE_DIR:detour_fixture>)
+  ament_add_pytest_test(test_executive_ros "${ROVER_ROOT}/tests/navigation/f/test_executive_ros.py"
+    TIMEOUT 320 ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+    APPEND_ENV PYTHONPATH=$<TARGET_FILE_DIR:detour_fixture>)
+  ament_add_pytest_test(test_executive_process "${ROVER_ROOT}/tests/navigation/f/test_process.py"
+    TIMEOUT 60 ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+    APPEND_ENV PYTHONPATH=$<TARGET_FILE_DIR:detour_fixture>)
+  ament_add_pytest_test(test_gateway_selector "${ROVER_ROOT}/tests/navigation/f/test_gateway.py"
+    TIMEOUT 150 ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+    APPEND_ENV PYTHONPATH=$<TARGET_FILE_DIR:detour_fixture>)
+  ament_add_pytest_test(test_executive_chain "${ROVER_ROOT}/tests/navigation/f/test_chain.py"
+    TIMEOUT 250 ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+    APPEND_ENV PYTHONPATH=$<TARGET_FILE_DIR:detour_fixture>)
   ament_add_pytest_test(test_preprocessing_ros "${ROVER_ROOT}/tests/perception/test_preprocessing_ros.py"
     TIMEOUT 120 ENV PERCEPTION_EXECUTABLE=$<TARGET_FILE:perception_node>)
 endif()

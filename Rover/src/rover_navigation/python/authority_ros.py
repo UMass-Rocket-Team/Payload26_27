@@ -75,6 +75,8 @@ class PrototypeExecutor(SingleThreadedExecutor):
 
 
 class SelectorNode(Node):
+    input_sources = ('manual', 'scripted', 'track', 'spin')
+
     def __init__(self, **kwargs):
         super().__init__('command_selector', **kwargs)
         navigation = Path(get_package_share_directory('rover_navigation'))
@@ -113,7 +115,7 @@ class SelectorNode(Node):
         self.output = self.create_publisher(TwistStamped, '/rover/cmd_vel', 1)
         self.status_pub = self.create_publisher(String, '/navigation/authority_status', 10)
         self.inputs = []
-        for source in ('manual', 'scripted', 'track', 'spin'):
+        for source in self.input_sources:
             self.inputs.append(self.create_subscription(TwistStamped, '/navigation/input/' + source,
                 lambda msg, source=source: self.receive(source, msg), 1))
             if source == 'track':
@@ -346,10 +348,13 @@ class SelectorNode(Node):
         if not all(math.isfinite(x) for x in (*odom.pose.covariance, *odom.twist.covariance)):
             self.core.revoke('nonfinite odometry covariance', time.monotonic_ns())
         else:
-            self.core.observe(evidence, *self.clocks())
+            self.observe_feedback(evidence)
         if was_armed and not self.core.armed:
             self.zero()
         self.publish_status()
+
+    def observe_feedback(self, evidence):
+        self.core.observe(evidence, *self.clocks())
 
 
 class AuthorityClient:
@@ -358,21 +363,22 @@ class AuthorityClient:
         self.node = node
         self.client = node.create_client(SetParametersAtomically, '/navigation/authority')
 
-    def request(self, operation, generation=None, **fields):
+    def request(self, operation, generation=None, *, stamp_ns=None, **fields):
         values = dict(operation=operation)
         if operation != 'status':
-            values.update(generation=generation, stamp_ns=self.node.get_clock().now().nanoseconds, **fields)
+            stamp = self.node.get_clock().now().nanoseconds if stamp_ns is None else stamp_ns
+            values.update(generation=generation, stamp_ns=stamp, **fields)
         return self.client.call_async(SetParametersAtomically.Request(parameters=[
             Parameter(name, value=value).to_parameter_msg() for name, value in values.items()]))
 
 
-def main():
+def main(selector_type=SelectorNode):
     def stop(signum, frame):
         raise KeyboardInterrupt
 
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     signal.signal(signal.SIGTERM, stop)
-    node = SelectorNode()
+    node = selector_type()
     executor = PrototypeExecutor(node) if node.prototype_executor else None
     try:
         rclpy.spin(node, executor=executor)

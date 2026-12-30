@@ -1,10 +1,11 @@
-"""Disconnected F selector. The owner drives tick independently of the executive."""
+"""F selector. The owner drives tick independently of the executive."""
 
 from dataclasses import dataclass
+import math
 from uuid import UUID
 
 from .authority import Command, CommandAuthority
-from .reference import Pose2, planar_pose
+from .reference import Pose2, ReferenceError, validate_evidence, wrap
 
 
 @dataclass(frozen=True)
@@ -13,8 +14,7 @@ class Snapshot:
     generation: int
     stamp_ns: int
     receipt_ns: int
-    # The disconnected fixture supplies the results of the full mirror,
-    # pipeline and corridor checks. A runtime adapter must evaluate them.
+    # The adapter supplies the results of mirror and pipeline validation.
     matched: bool
     healthy: bool
     relevant_revision: int
@@ -59,12 +59,13 @@ class Candidate:
 class AutonomousSelector:
     """One serialized decision path for timer, renewal and candidate events."""
 
-    def __init__(self, config, publish):
-        self.core = CommandAuthority(config, .25)
+    def __init__(self, config, publish, *, timeout_s=.25):
+        self.core = CommandAuthority(config, timeout_s)
         self.publish = publish
         self.snapshot = self.grant = self.last_renewal = None
         self.moving = False
         self.fault = None
+        self.feedback_history = {}
 
     def _zero(self, ros, mono):
         zero = Command(ros, self.core.config.body_frame, (0.,)*3, (0.,)*3)
@@ -75,6 +76,13 @@ class AutonomousSelector:
         self.core.revoke(reason, mono)
         self.grant = self.last_renewal = None
         self._zero(ros, mono)
+
+    def select(self, source, ros, mono):
+        return self.core.select(source, self.core.generation, ros, mono)
+
+    def terminal(self, goal, ros, mono):
+        self.core.terminal(self.core.pending_action[0], str(goal), mono)
+        return True
 
     def fail(self, reason, ros, mono):
         if self.fault is None:
@@ -89,15 +97,29 @@ class AutonomousSelector:
         elif self.last_renewal and (mono - self.last_renewal.issued_ns >= self.core.budget
                                     or ros - self.last_renewal.stamp_ns >= self.core.budget):
             self.fail('executive authorization expired', ros, mono)
-        elif self.core.armed and not self.snapshot.current(ros, mono):
+        elif self.core.armed and self.core.source in ('track', 'spin') and not self.snapshot.current(ros, mono):
             self.fail('map evidence expired', ros, mono)
 
     def observe(self, evidence, snapshot, ros, mono):
+        self.observe_feedback(evidence, ros, mono)
+        self.update_map(snapshot, ros, mono)
+
+    def observe_feedback(self, evidence, ros, mono):
         self.tick(ros, mono)
         armed = self.core.armed
         self.core.observe(evidence, ros, mono)
         if armed and not self.core.armed:
             self.fail(self.core.reason, ros, mono)
+        if self.core.feedback is None:
+            self.feedback_history.clear()
+        else:
+            self.feedback_history[evidence.stamp_ns] = evidence
+            for stamp, sample in tuple(self.feedback_history.items()):
+                if mono - sample.receipt_ns > 300_000_000:
+                    del self.feedback_history[stamp]
+
+    def update_map(self, snapshot, ros, mono):
+        self.tick(ros, mono)
         previous = self.snapshot
         if previous and snapshot != previous:
             if (snapshot.epoch != previous.epoch or snapshot.generation <= previous.generation
@@ -105,12 +127,15 @@ class AutonomousSelector:
                     or snapshot.receipt_ns <= previous.receipt_ns):
                 self.fail('map epoch changed or conflicting generation', ros, mono)
                 return
-            self.grant = None
-            if self.moving:
-                self._zero(ros, mono)
+            self.withdraw(ros, mono)
         self.snapshot = snapshot
-        if self.core.armed and not snapshot.current(ros, mono):
+        if self.core.armed and self.core.source in ('track', 'spin') and not snapshot.current(ros, mono):
             self.fail('invalid map evidence', ros, mono)
+
+    def withdraw(self, ros, mono):
+        self.grant = None
+        if self.moving:
+            self._zero(ros, mono)
 
     def arm(self, goal, ros, mono):
         self.tick(ros, mono)
@@ -141,7 +166,7 @@ class AutonomousSelector:
         self.grant = self.last_renewal = renewal
         return True
 
-    def receive(self, candidate, ros, mono):
+    def receive(self, candidate, ros, mono, *, recheck=None):
         self.tick(ros, mono)
         if not self.grant or candidate.binding != self.grant.binding:
             return False
@@ -150,13 +175,26 @@ class AutonomousSelector:
                 or self.binding(candidate.binding.goal) != candidate.binding):
             self.fail('authority changed', ros, mono)
             return False
-        feedback = self.core.feedback
-        if (candidate.pose_stamp_ns != feedback.stamp_ns
-                or candidate.pose != planar_pose(feedback.pose, self.core.config)
+        feedback = self.feedback_history.get(candidate.pose_stamp_ns)
+        if feedback is None:
+            return False
+        try:
+            pose = validate_evidence(feedback, self.core.config, ros, mono)
+        except ReferenceError:
+            return False
+        config = self.core.config
+        if (math.hypot(candidate.pose.x - pose.x, candidate.pose.y - pose.y) > config.tf_position_tolerance_m
+                or abs(wrap(candidate.pose.yaw - pose.yaw)) > config.tf_angle_tolerance_rad
                 or self.snapshot.swept_clear(candidate) is not True):
             self.fail('candidate pose or swept corridor invalid', ros, mono)
             return False
         command = candidate.command
+        # The swept check can consume the remainder of a short lease.
+        if recheck is not None:
+            ros, mono = recheck()
+            self.tick(ros, mono)
+            if not self.grant:
+                return False
         if not self.core.receive(candidate.binding.source, command, ros, mono):
             if not self.core.armed:
                 self.fail(self.core.reason, ros, mono)

@@ -175,6 +175,19 @@ def test_delayed_renewal_cannot_extend_budget(rig):
     assert rig.output[-1][0] == delayed.issued_ns + 250*MS
 
 
+def test_lease_expires_during_swept_check(rig):
+    rig.begin()
+    rig.step()
+    assert rig.send()
+    issued = rig.selector.grant.issued_ns
+    rig.step(executive=False, refresh=False)
+    assert not rig.selector.receive(rig.candidate(), *rig.now,
+                                    recheck=lambda: (rig.ros, issued + 250*MS))
+    assert rig.selector.fault == 'authorization heartbeat expired'
+    assert rig.output[-1][0] == issued + 250*MS
+    assert rig.output[-1][1].linear == (0.,)*3
+
+
 def test_map_withdrawal_and_delayed_candidates(rig):
     rig.begin()
     rig.step()
@@ -385,14 +398,14 @@ def test_timer_dispatch_after_deadline(rig):
     assert not rig.selector.core.armed
 
 
-def test_stale_pose_on_current_grant(rig):
+def test_duplicate_on_current_grant(rig):
     rig.begin()
     rig.step()
     candidate = rig.candidate()
     assert rig.send()
     rig.step(refresh=False)
     assert not rig.selector.receive(candidate, *rig.now)
-    assert rig.selector.fault == 'candidate pose or swept corridor invalid'
+    assert rig.selector.fault == 'duplicate or regressing selected stamp'
     assert rig.output[-1][1].linear == (0.,)*3
 
 
@@ -416,3 +429,67 @@ def test_slow_plan_times_out_while_stopped(rig):
     rig.nav.planned(request, None, *rig.now)
     assert rig.nav.state == 'FAULT'
     assert not rig.selector.core.armed
+
+
+def suspend_lane(rig):
+    rig.begin()
+    rig.step(pose=Pose2(.3, 0., 0.))
+    assert rig.send()
+    rig.nav.cancel(*rig.now, takeover=True)
+    rig.nav.terminal(rig.nav.goal.uuid, False, *rig.now)
+    rig.advance(5)
+    assert rig.nav.state == 'SUSPENDED'
+    assert rig.selector.core.source == 'manual'
+
+
+def test_explicit_resume_preserves_segment_and_origin(rig):
+    suspend_lane(rig)
+    previous = rig.nav.goal
+    route = rig.nav.tracker.route
+    core = rig.selector.core
+    assert not core.receive('manual', Command(rig.ros, 'base_link', (0.,)*3, (0.,)*3), *rig.now)
+    core.arm(core.generation, *rig.now)
+    rig.step(v=.02)
+    assert core.receive('manual', Command(rig.ros, 'base_link', (.02, 0., 0.), (0.,)*3), *rig.now)
+    with pytest.raises(ReferenceError):
+        rig.nav.resume(*rig.now)
+    core.revoke('manual release', rig.mono)
+    rig.step()
+    assert not core.receive('manual', Command(rig.ros, 'base_link', (0.,)*3, (0.,)*3), *rig.now)
+    rig.advance(9)
+    with pytest.raises(ReferenceError):
+        rig.nav.resume(*rig.now)
+    rig.advance(2)
+    assert rig.nav.state == 'SUSPENDED' and not core.armed
+    rig.nav.resume(*rig.now)
+    assert rig.nav.state == 'ARMING' and not core.armed
+    rig.advance(5)
+    assert rig.nav.state == 'TRACK' and rig.nav.goal.uuid != previous.uuid
+    assert rig.nav.goal.segment_id == previous.segment_id
+    assert rig.nav.tracker.route is route and rig.nav.progress == .3
+    rig.nav.terminal(previous.uuid, True, *rig.now)
+    assert rig.nav.state == 'TRACK' and not rig.nav.bypassed
+    rig.finish()
+    assert rig.nav.state == 'COMPLETE'
+
+
+@pytest.mark.parametrize('failure', ['held', 'off_route', 'moved_ahead', 'blocked', 'stale', 'rewind'])
+def test_resume_rejects_invalid_handover(rig, failure):
+    suspend_lane(rig)
+    core = rig.selector.core
+    velocity = .1 if failure == 'held' else 0.
+    assert not core.receive('manual', Command(rig.ros, 'base_link', (velocity, 0., 0.), (0.,)*3), *rig.now)
+    if failure == 'off_route':
+        rig.step(pose=Pose2(.3, .06, 0.))
+    if failure == 'moved_ahead':
+        rig.step(pose=Pose2(.4, 0., 0.))
+    if failure == 'blocked':
+        rig.clear = False
+    rig.advance(12)
+    if failure == 'stale':
+        rig.advance(7, refresh=False)
+    if failure == 'rewind':
+        rig.step(ros_ms=-1)
+    with pytest.raises(ReferenceError):
+        rig.nav.resume(*rig.now)
+    assert not core.armed and len(rig.nav.issued) == 1

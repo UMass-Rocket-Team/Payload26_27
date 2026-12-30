@@ -32,6 +32,8 @@ from sink import Sink, key
 
 
 class ActionRig(HealthRig):
+    controller_server = ('nav2_controller', 'controller_server')
+
     def __init__(self, folder, *, mirror_rate=None):
         self.obstacle = None
         self.injected = None
@@ -55,14 +57,15 @@ class ActionRig(HealthRig):
         path = folder/'actions.yaml'
         path.write_text(yaml.safe_dump(params))
         env = {**os.environ, 'ROS_DOMAIN_ID': str(self.domain), 'ROS_AUTOMATIC_DISCOVERY_RANGE': 'LOCALHOST'}
-        for package, executable in [('nav2_controller', 'controller_server'), ('nav2_behaviors', 'behavior_server')]:
+        for package, executable in [self.controller_server, ('nav2_behaviors', 'behavior_server')]:
             topic = NAMESPACE+'/'+executable+'_discard'
             self.node.create_subscription(TwistStamped, topic, self.raw_commands.append, 20)
             log = (folder/(executable+'.log')).open('w')
             command = [str(Path(get_package_prefix(package))/'lib'/package/executable),
                        '--ros-args', '--params-file', str(path), '-r', '__ns:='+NAMESPACE,
                        '-r', 'cmd_vel:='+topic]
-            self.servers.append((executable, subprocess.Popen(command, env=env, stdout=log,
+            server = 'controller_server' if (package, executable) == self.controller_server else executable
+            self.servers.append((server, subprocess.Popen(command, env=env, stdout=log,
                                                              stderr=subprocess.STDOUT), log))
 
     def feedback(self):

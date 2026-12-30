@@ -2,7 +2,7 @@
 import math
 import time
 
-import numpy as np
+from rover_navigation.corridor import clear_corridor
 from diagnostic_msgs.msg import DiagnosticArray
 from tf2_msgs.msg import TFMessage
 from rover_map_bridge.msg import CheckedCommand, Snapshot
@@ -16,33 +16,6 @@ def stamp(t):
 
 def key(message):
     return message.epoch, message.generation
-
-
-def clear_corridor(grid, pose, twist):
-    """Conservative disk around the padded footprint, swept along a 0.5 m arc."""
-    radius = max(math.hypot(p.x, p.y) for p in grid.padded_footprint)
-    p, q = pose.position, pose.orientation
-    yaw = math.atan2(2 * (q.w*q.z + q.x*q.y), 1 - 2 * (q.y*q.y + q.z*q.z))
-    distance = .5 if twist.linear.x > 0 else 0.
-    step = grid.resolution / 2
-    arc = np.linspace(0., distance, math.ceil(distance/step)+1)
-    curvature = twist.angular.z / twist.linear.x if distance else 0.
-    angles = yaw + arc * curvature / 2
-    travel = arc * np.sinc(arc * curvature / (2 * math.pi))
-    x = (p.x + travel*np.cos(angles) - grid.origin_x) / grid.resolution
-    y = (p.y + travel*np.sin(angles) - grid.origin_y) / grid.resolution
-    # Cover every point between samples and the corners of each grid cell.
-    r = (radius + (step/2 if distance else 0.)) / grid.resolution + math.sqrt(.5)
-    if (x.min() <= r or y.min() <= r or x.max()+r >= grid.width or y.max()+r >= grid.height):
-        return False
-    left, right = math.floor(x.min()-r), math.ceil(x.max()+r)
-    lower, upper = math.floor(y.min()-r), math.ceil(y.max()+r)
-    data = np.asarray(grid.cells).reshape(grid.height, grid.width)
-    rows, cols = np.nonzero(data[lower:upper, left:right] >= 253)
-    for row, col in zip(rows, cols):
-        if np.any((x-left-col-.5)**2 + (y-lower-row-.5)**2 <= r*r):
-            return False
-    return True
 
 
 class Sink:
@@ -59,6 +32,8 @@ class Sink:
         self.events = []
         self.received = {}
         self.candidates = []
+        self.authorize = None
+        self.map_changed = None
         node.create_subscription(Snapshot, '/perception/map_snapshot', self.update, 10)
         node.create_subscription(Snapshot, '/navigation/e0/applied', self.applied, 10)
         node.create_subscription(TFMessage, '/tf', self.transform, 50)
@@ -86,12 +61,16 @@ class Sink:
             self.received['grid'] = received
         self.events.append(dict(event='map', wall_ns=received, generation=message.generation,
                                 valid=message.valid, blocked=bool(message.valid and 254 in message.cells)))
+        if self.map_changed is not None:
+            self.map_changed()
 
     def applied(self, message):
         self.mirror = message if message.valid else None
         self.received['mirror'] = time.monotonic_ns()
         if self.mirror != self.grid:
             self.revoke('mirror mismatch')
+        if self.map_changed is not None:
+            self.map_changed()
 
     def transform(self, message):
         for tf in message.transforms:
@@ -190,6 +169,8 @@ class Sink:
                                     wall_ns=time.monotonic_ns()))
             return
         if not self.current(candidate):
+            return
+        if self.authorize is not None and not self.authorize(source, candidate):
             return
         self.active = candidate
         self.events.append(dict(event='accept', source=source, generation=candidate.generation,

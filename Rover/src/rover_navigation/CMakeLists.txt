@@ -9,6 +9,7 @@ install(DIRECTORY "${ROVER_ROOT}/config/navigation/"
 install(DIRECTORY "${ROVER_ROOT}/launch/navigation/"
   DESTINATION share/${PROJECT_NAME}/launch)
 install(PROGRAMS python/authority_ros.py DESTINATION lib/${PROJECT_NAME} RENAME command_selector)
+install(PROGRAMS python/autonomous_ros.py DESTINATION lib/${PROJECT_NAME} RENAME autonomous_selector)
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   set(NAVIGATION_PYTHON_PATH "${CMAKE_CURRENT_BINARY_DIR}/ament_cmake_python/${PROJECT_NAME}")

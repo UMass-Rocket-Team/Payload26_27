@@ -83,20 +83,21 @@ class Executive:
         selector.tick(ros, mono)
         sample = selector.core.feedback
         clocks = dict(ros_ns=ros, monotonic_ns=mono)
-        if self.state in ('FAULT', 'BLOCKED', 'CANCELLED', 'COMPLETE', 'SUSPENDED'):
+        if self.state in ('FAULT', 'BLOCKED', 'CANCELLED', 'COMPLETE'):
             return
         if selector.fault:
             self.fault(selector.fault, ros, mono)
             return
-        if sample and sample is not self.last_sample:
+        if sample and sample != self.last_sample:
             self.last_sample = sample
             self.tracker.observe(sample, **clocks)
         if (not servers_ready or not sample or not selector.snapshot
                 or not selector.snapshot.current(ros, mono)
                 or not selector.core._feedback_fresh(ros, mono)):
-            if self.state in ('DISARMED', 'READY'):
+            if self.state in ('DISARMED', 'READY', 'SUSPENDED'):
                 self.ready_since = None
-                self.state = 'DISARMED'
+                if self.state != 'SUSPENDED':
+                    self.state = 'DISARMED'
             else:
                 self.fault('missing or stale health evidence', ros, mono)
             return
@@ -110,14 +111,14 @@ class Executive:
         if self.tracker.phase == 'FAULT':
             self.fault(self.tracker.reason, ros, mono)
             return
-        if self.state in ('DISARMED', 'READY'):
+        if self.state in ('DISARMED', 'READY', 'SUSPENDED'):
             if math.hypot(*sample.linear) > .01 or math.hypot(*sample.angular) > .03:
                 self.ready_since = None
-                self.state = 'DISARMED'
+                if self.state != 'SUSPENDED':
+                    self.state = 'DISARMED'
             elif self.ready_since is None:
                 self.ready_since = sample.stamp_ns, sample.receipt_ns
-            elif (self.state == 'DISARMED' and sample.stamp_ns - self.ready_since[0] >= 500_000_000
-                  and sample.receipt_ns - self.ready_since[1] >= 500_000_000):
+            elif self.state == 'DISARMED' and self.stable(sample):
                 self.transition('READY', mono)
         elif self.state == 'SETTLE':
             self.settle(sample, ros, mono)
@@ -132,6 +133,11 @@ class Executive:
                 self.activate(ros, mono)
         elif self.state in ('TRACK', 'SPIN', 'TRACK_DETOUR', 'ALIGN_DETOUR'):
             self.supervise(ros, mono)
+
+    def stable(self, sample):
+        return (self.ready_since is not None
+                and sample.stamp_ns - self.ready_since[0] >= 500_000_000
+                and sample.receipt_ns - self.ready_since[1] >= 500_000_000)
 
     def start(self, ros, mono):
         if self.state != 'READY':
@@ -148,8 +154,7 @@ class Executive:
             self.prepare('track', self.segment.path.odom_points[-1], request.token, ros, mono)
 
     def prepare(self, source, target, token, ros, mono):
-        core = self.selector.core
-        self.generation = core.select(source, core.generation, ros, mono)
+        self.generation = self.selector.select(source, ros, mono)
         self.goal = Goal(uuid4(), source, self.segment.nominal.segment_id, self.pose, target,
                          wrap(target.yaw - self.pose.yaw), token)
         self.deadline = mono + round(self.tracker.config.settle_timeout_s * 1e9)
@@ -160,7 +165,10 @@ class Executive:
         if not self.path_clear():
             self.obstructed(ros, mono)
             return
-        if not self.selector.arm(goal.uuid, ros, mono):
+        armed = self.selector.arm(goal.uuid, ros, mono)
+        if armed is None:
+            return  # waiting for the independent selector's acknowledgement
+        if not armed:
             self.fault('selector refused arm', ros, mono)
             return
         config = self.tracker.config
@@ -181,7 +189,7 @@ class Executive:
 
     def obstructed(self, ros, mono):
         if self.goal.token is not None and self.goal.source == 'track':
-            self.tracker.suspend_for_detour(mono)
+            self.tracker.suspend_segment(mono)
             outcome = 'plan'
         else:
             if self.goal.token is not None:
@@ -246,7 +254,8 @@ class Executive:
         if not self.goal or uuid != self.goal.uuid or not core.pending_action:
             return
         self.selector.tick(ros, mono)
-        core.terminal(core.pending_action[0], str(uuid), mono)
+        if not self.selector.terminal(uuid, ros, mono):
+            return False
         if self.state == 'FAULT':
             return
         if mono >= self.deadline:
@@ -262,6 +271,7 @@ class Executive:
             self.fault('action failed', ros, mono)
         else:
             self.stop('detour' if self.detour else 'nominal', ros, mono)
+        return True
 
     def settle(self, sample, ros, mono):
         if self.selector.core.pending_action:
@@ -289,6 +299,8 @@ class Executive:
         elif outcome == 'detour':
             self.advance_detour(ros, mono)
         else:
+            if outcome == 'suspended':
+                self.deadline = self.ready_since = None
             self.transition(outcome.upper(), mono)
 
     def request_plan(self, mono):
@@ -360,12 +372,38 @@ class Executive:
     def cancel(self, ros, mono, *, takeover=False):
         if self.state in ('FAULT', 'COMPLETE', 'CANCELLED', 'BLOCKED', 'SUSPENDED'):
             return
-        if self.tracker.phase in ('TRACK', 'SPIN', 'CANCELLING', 'STOPPING'):
+        if takeover and self.state == 'TRACK':
+            self.tracker.suspend_segment(mono)
+        elif self.tracker.phase in ('TRACK', 'SPIN', 'CANCELLING', 'STOPPING'):
             self.tracker.cancel(monotonic_ns=mono)
         self.stop('suspended' if takeover else 'cancelled', ros, mono)
         if takeover:
-            core = self.selector.core
-            core.select('manual', core.generation, ros, mono)
+            self.selector.select('manual', ros, mono)
+
+    def resume(self, ros, mono):
+        """Resume a retained nominal translation after explicit manual release."""
+        core = self.selector.core
+        if (self.state != 'SUSPENDED' or self.tracker.phase != 'SUSPENDED'
+                or self.detour or self.goal.source != 'track' or self.goal.token is None):
+            raise ReferenceError('resume requires a suspended nominal translation')
+        self.step(ros, mono)
+        if (self.state != 'SUSPENDED' or core.source != 'manual' or core.armed
+                or core.pending_action or not core.neutral or not core.feedback
+                or not self.stable(core.feedback) or not core.ready_to_arm(ros, mono)):
+            raise ReferenceError('manual release and fresh stationary readiness required')
+        self.tracker.session.validate_path(self.segment.path, ros_ns=ros, monotonic_ns=mono)
+        start = self.segment.path.odom_points[0]
+        pose = self.pose
+        distance = along(start, pose)
+        offset = (pose.y-start.y)*math.cos(start.yaw) - (pose.x-start.x)*math.sin(start.yaw)
+        config = self.tracker.config
+        if (abs(distance-self.progress) > config.position_tolerance_m
+                or abs(offset) > config.position_tolerance_m
+                or abs(wrap(pose.yaw-start.yaw)) > config.heading_tolerance_rad
+                or not self.path_clear()):
+            raise ReferenceError('retained segment or continuation invalid')
+        self.tracker.resume_segment(mono)
+        self.nominal_goal(ros, mono)
 
     def fault(self, reason, ros, mono):
         if reason == 'clock rewind':

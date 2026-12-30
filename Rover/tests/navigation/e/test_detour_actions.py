@@ -76,8 +76,9 @@ class DetourRig(ActionRig):
         clocks = self.clocks()
         stamp = stamp_ns(odom.header.stamp)
         if self.last_stamp != stamp:
-            observe_odometry(self.session, odom, self.sink.pose, receipt_ns=clocks['monotonic_ns'],
-                             localization_epoch='detour-fixture', **clocks)
+            self.evidence = observe_odometry(
+                self.session, odom, self.sink.pose, receipt_ns=clocks['monotonic_ns'],
+                localization_epoch='detour-fixture', **clocks)
             self.last_stamp = stamp
             self.last_receipt = clocks['monotonic_ns']
         else:

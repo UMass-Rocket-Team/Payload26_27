@@ -125,9 +125,9 @@ class SegmentTracker:
         return self._prototype_stop() or (
             self.supervised and self.phase == 'STOPPING' and self.active_token is None)
 
-    def suspend_for_detour(self, monotonic_ns):
+    def suspend_segment(self, monotonic_ns):
         if not self.supervised or self.phase != 'TRACK':
-            raise ReferenceError('detours require an active supervised translation')
+            raise ReferenceError('suspension requires an active supervised translation')
         self.cancel(monotonic_ns=monotonic_ns)
         self._after_stop = 'suspend'
 
