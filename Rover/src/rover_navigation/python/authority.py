@@ -187,14 +187,19 @@ class CommandAuthority:
         if self.pending_track is None:
             self.lease = mono
 
-    def receive(self, source, command, ros, mono, *, message=None):
+    def receive(self, source, command, ros, mono, *, message=None, receipt=None):
         self.tick(ros, mono)
         if source != self.source or source in ('disarmed', 'idle'):
             return False
         if self.pending_track is not None:
             self.revoke('conflicting selected command during clock wait', mono)
             return False
-        return self._evaluate(source, command, ros, mono, mono, message)
+        if receipt is None:
+            receipt = mono
+        elif not 0 <= mono - receipt < self.budget:
+            self.revoke('expired or future command receipt', mono)
+            return False
+        return self._evaluate(source, command, ros, mono, receipt, message)
 
     def confirm(self, pending, ros, mono):
         """Only the current slot may be released, after a local clock update."""

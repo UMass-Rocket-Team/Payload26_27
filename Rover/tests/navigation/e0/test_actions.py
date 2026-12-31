@@ -33,6 +33,7 @@ from sink import Sink, key
 
 class ActionRig(HealthRig):
     controller_server = ('nav2_controller', 'controller_server')
+    profile_options = {}
 
     def __init__(self, folder, *, mirror_rate=None):
         self.obstacle = None
@@ -44,7 +45,7 @@ class ActionRig(HealthRig):
         self.raw_commands = []
         self.odom = self.node.create_publisher(Odometry, NAMESPACE+'/odom', 10)
         self.feedback_timer = self.node.create_timer(.03, self.feedback)
-        _, _, _, params, _ = profile(ROOT)
+        _, _, _, params, _ = profile(ROOT, **self.profile_options)
         controller = params[NAMESPACE+'/controller_server']['ros__parameters']
         controller['FollowPath']['plugin'] = 'rover_map_bridge::SnapshotController'
         grid = params[NAMESPACE+'/local_costmap/local_costmap']['ros__parameters']

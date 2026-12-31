@@ -18,6 +18,10 @@ from rover_navigation.reference import planar_pose
 from rover_navigation.reference_ros import rigid, stamp_ns
 
 
+SPIN_LEAD_NS = 10_000_000
+SPIN_WAIT_NS = 20_000_000
+
+
 class AutonomousNode(SelectorNode):
     input_sources = ('manual', 'scripted')
 
@@ -25,11 +29,12 @@ class AutonomousNode(SelectorNode):
         self.policy = None
         super().__init__(**kwargs)
         if self.wait_timer is not None or self.core.budget > 250_000_000:
-            raise ValueError('F requires the shared watchdog and immediate command validation')
+            raise ValueError('F requires the shared watchdog without experimental Track timing')
         self.policy = AutonomousSelector(self.core.config, self.publish_decision,
                                          timeout_s=self.core.budget / 1e9)
         self.core = self.policy.core
         self.grid = self.mirror = self.pending = None
+        self.spin_wait = None
         self.last_key = (0, 0)
         self.health = {}
         self.receipts = {}
@@ -61,6 +66,7 @@ class AutonomousNode(SelectorNode):
 
     def raw(self, grid):
         ros, mono = self.clocks()
+        self.spin_wait = None
         self.policy.withdraw(ros, mono)
         self.grid = None
         key = grid.epoch, grid.generation
@@ -133,6 +139,17 @@ class AutonomousNode(SelectorNode):
         if self.policy is None:
             return super().tick()
         self.refresh()
+        if self.spin_wait is not None:
+            msg, grant, receipt = self.spin_wait
+            ros, mono = self.clocks()
+            if self.policy.grant is not grant or not self.core.armed:
+                self.spin_wait = None
+            elif mono - receipt >= SPIN_WAIT_NS or not self.get_clock().ros_time_is_active:
+                self.spin_wait = None
+                self.policy.fail('spin clock confirmation expired', ros, mono)
+            elif ros >= stamp_ns(msg.command.header.stamp):
+                self.spin_wait = None
+                self.checked('spin', msg, receipt=receipt)
         if not self.core.armed:
             self.zero()
         self.publish_status()
@@ -141,7 +158,8 @@ class AutonomousNode(SelectorNode):
         msg = self.pending
         return clear_corridor(self.grid, msg.pose.pose, msg.command.twist)
 
-    def checked(self, source, msg):
+    def checked(self, source, msg, *, receipt=None):
+        received = self.clocks()[1]
         if source != self.core.source or not self.core.armed or not self.refresh():
             return
         goal = UUID(bytes=bytes(msg.goal_id))
@@ -151,6 +169,11 @@ class AutonomousNode(SelectorNode):
         binding = Binding(self.core.generation, source, goal, (msg.epoch, msg.generation))
         if not self.policy.grant or binding != self.policy.grant.binding:
             return
+        if self.spin_wait is not None and self.spin_wait[1] is self.policy.grant:
+            self.spin_wait = None
+            self.policy.fail('conflicting selected command during spin clock wait', *self.clocks())
+            return
+        self.spin_wait = None
         try:
             header, twist = msg.command.header, msg.command.twist
             pose = msg.pose.pose
@@ -163,8 +186,26 @@ class AutonomousNode(SelectorNode):
                 raise AuthorityError('outside gateway envelope')
             candidate = Candidate(binding, planar_pose(rigid(pose.position, pose.orientation), self.core.config),
                                   stamp_ns(msg.pose.header.stamp), command)
+            ros, mono = self.clocks()
+            # A Spin publication can arrive one simulated clock tick before
+            # /clock. Hold only an eligible pivot under its original grant.
+            if (receipt is None and source == 'spin' and self.get_clock().ros_time_is_active
+                    and 0 < command.stamp_ns - ros <= SPIN_LEAD_NS
+                    and command.frame == self.core.config.body_frame
+                    and twist.angular.z and not any(command.linear + command.angular[:2])):
+                self.spin_wait = msg, self.policy.grant, received
+                if self.policy.moving:
+                    self.policy.hold(ros, mono)
+                return
             self.pending = msg
-            if not self.policy.receive(candidate, *self.clocks(), recheck=self.clocks):
+
+            def recheck():
+                now = self.clocks()
+                if receipt is not None and now[1] - receipt >= SPIN_WAIT_NS:
+                    self.policy.fail('spin clock confirmation expired', *now)
+                return now
+
+            if not self.policy.receive(candidate, ros, mono, recheck=recheck, receipt=receipt):
                 self.policy.withdraw(*self.clocks())
         except ValueError as exc:
             self.policy.fail(str(exc), *self.clocks())
@@ -188,6 +229,7 @@ class AutonomousNode(SelectorNode):
                 super().control(request, response)
             if response.result.successful:
                 if op in ('select', 'terminal', 'revoke'):
+                    self.spin_wait = None
                     self.policy.withdraw(*self.clocks())
                     self.policy.last_renewal = None
                 status = json.loads(response.result.reason)

@@ -26,8 +26,48 @@ class ExecutiveAuthority(AutonomousSelector):
         self.pending = {}
         self.acknowledged = set()
         self.selection = None
+        self.selection_deadline = None
+        self.probe = None
+        self.probe_issued = None
         self.stopping = False
         self.input = node.create_subscription(TwistStamped, '/rover/cmd_vel', self.selected, 10)
+
+    def ready_for_start(self, ros, mono):
+        """Check the round trip before issuing the first state-changing request."""
+        if self.probe is not None and mono - self.probe_issued >= self.core.budget:
+            self.probe.cancel()
+            self.probe = None
+        if self.probe is None:
+            # A discovered service may still be waiting for its first map.
+            # Avoid polling at the executive's 10 ms callback rate.
+            if self.probe_issued is not None and mono - self.probe_issued < 50_000_000:
+                return False
+            if self.client.client.service_is_ready():
+                self.probe = self.client.request('status')
+                self.probe_issued = mono
+            return False
+        if not self.probe.done():
+            return False
+        try:
+            result = self.probe.result().result
+            status = json.loads(result.reason) if result.successful else {}
+            ready = (status['source'] == 'disarmed' and status['generation'] == self.core.generation
+                     and not status['armed'] and not status['pending_action']
+                     and not status['fault'] and status['map_ready'] is True)
+        except (ValueError, TypeError, KeyError, AttributeError, RuntimeError):
+            ready = False
+        if not ready:
+            self.probe = None
+        return ready
+
+    @property
+    def selection_confirmed(self):
+        return self.selection == self.core.generation
+
+    def tick(self, ros, mono):
+        super().tick(ros, mono)
+        if self.selection_deadline is not None and mono >= self.selection_deadline:
+            self.fail('selection acknowledgement expired', ros, mono)
 
     def selected(self, msg):
         if not self.core.armed:
@@ -56,6 +96,13 @@ class ExecutiveAuthority(AutonomousSelector):
             try:
                 result = done.result().result
                 entry.update(ok=result.successful, reason=result.reason)
+                if op == 'select':
+                    self.selection_deadline = None
+                    if self.fault:
+                        return
+                    if not 0 <= now[1] - mono < self.core.budget:
+                        self.fail('selection acknowledgement expired', *now)
+                        return
                 if not result.successful:
                     # A newer map requires a fresh decision, never a replay.
                     if op in ('arm', 'renew') and result.reason == 'map mismatch':
@@ -90,6 +137,8 @@ class ExecutiveAuthority(AutonomousSelector):
         previous = self.core.generation
         generation = super().select(source, ros, mono)
         self.stopping = False
+        self.probe = None
+        self.selection_deadline = mono + self.core.budget
         self.send('select', ros, mono, generation=previous, source=source)
         return generation
 

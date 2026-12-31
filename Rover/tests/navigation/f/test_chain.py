@@ -1,6 +1,7 @@
 """Full disconnected F chain. Only gateway output drives the synthetic pose."""
 
 import json
+import os
 import time
 
 import pytest
@@ -12,6 +13,12 @@ from test_gateway import GatewayEndpoints
 
 class ChainRig(GatewayEndpoints, ExecutiveRig):
     def __init__(self, folder):
+        # Keep the controller, Spin and local costmap mirror on one test cadence.
+        rate = os.environ.get('F_TEST_RATE')
+        if rate is not None:
+            if rate != '40':
+                raise ValueError('F_TEST_RATE must be 40 or unset')
+            self.profile_options = {'controller_rate_hz': 40.}
         self.children_f = {}
         self.selected, self.downstream = [], []
         self.injection = None

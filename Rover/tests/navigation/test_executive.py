@@ -1,8 +1,12 @@
 """Disconnected F gate. Time, action results, map checks and motion are synthetic."""
 
+from concurrent.futures import Future
 from dataclasses import replace
+import json
 import math
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -10,6 +14,7 @@ import pytest
 from rover_navigation.authority import Command
 from rover_navigation.autonomous import AutonomousSelector, Candidate, Renewal, Snapshot
 from rover_navigation.executive import Detour, Executive
+from rover_navigation.executive_ros import ExecutiveAuthority
 from rover_navigation.reference import Evidence, Pose2, ReferenceError, RigidPose
 from rover_navigation.route import bind_route, generate_route
 from rover_navigation.tracking import load_tracking_config
@@ -130,6 +135,120 @@ def test_readiness_never_arms(rig):
     assert not rig.selector.core.armed
     rig.step()
     assert rig.selector.core.armed
+
+
+@pytest.fixture
+def remote(rig, monkeypatch):
+    """Control service replies independently of the executive's two clocks."""
+    client = Mock()
+    client.client.service_is_ready.return_value = True
+    requests = []
+
+    def request(op, *args, **fields):
+        future = Future()
+        requests.append((op, future))
+        return future
+
+    client.request.side_effect = request
+    monkeypatch.setattr('rover_navigation.executive_ros.AuthorityClient', lambda node: client)
+    rig.selector = ExecutiveAuthority(Mock(), rig.selector.core.config, lambda: rig.now)
+    rig.nav.selector = rig.selector
+    rig.advance(11)
+    assert rig.nav.state == 'DISARMED'
+    assert [op for op, _ in requests] == ['status']
+    return rig, requests
+
+
+def reply(future, **fields):
+    status = dict(source='disarmed', generation=0, armed=False, pending_action=None,
+                  fault=None, map_ready=True)
+    status.update(fields)
+    future.set_result(SimpleNamespace(result=SimpleNamespace(successful=True, reason=json.dumps(status))))
+
+
+@pytest.mark.parametrize('fields', [dict(armed=True), dict(map_ready=False), dict(generation=1),
+                                   dict(pending_action=[1, 'old']), dict(fault='invalid clock')])
+def test_remote_start_requires_disarmed_ready_selector(remote, fields):
+    rig, requests = remote
+    reply(requests[0][1], **fields)
+    rig.step()
+    assert rig.nav.state == 'DISARMED'
+    assert not rig.selector.requests
+
+
+def test_remote_start_retries_only_read_only_status(remote):
+    rig, requests = remote
+    rig.advance(5)
+    assert requests[0][1].cancelled()
+    assert [op for op, _ in requests] == ['status', 'status']
+    reply(requests[-1][1])
+    rig.step()
+    assert rig.nav.state == 'READY'
+    rig.nav.start(*rig.now)
+    assert [op for op, _ in requests] == ['status', 'status', 'select']
+
+
+def test_remote_start_limits_status_polling(remote):
+    rig, requests = remote
+    reply(requests[0][1], map_ready=False)
+    rig.step(10)
+    rig.step(10)
+    assert len(requests) == 1
+    rig.step(30)
+    assert [op for op, _ in requests] == ['status', 'status']
+    assert rig.nav.state == 'DISARMED'
+
+
+def test_remote_start_rechecks_stale_status(remote):
+    rig, requests = remote
+    reply(requests[0][1])
+    rig.step()
+    assert rig.nav.state == 'READY'
+    rig.advance(4)
+    with pytest.raises(ReferenceError):
+        rig.nav.start(*rig.now)
+    assert rig.nav.state == 'DISARMED'
+    assert [op for op, _ in requests] == ['status', 'status']
+    assert not rig.selector.requests
+
+
+def test_late_selection_callback_without_timer_dispatch(remote):
+    rig, requests = remote
+    reply(requests[0][1])
+    rig.step()
+    rig.nav.start(*rig.now)
+    # A delayed callback can run before the executive gets its next tick.
+    rig.mono += 250 * MS
+    reply(requests[1][1], source='track', generation=1)
+    assert rig.selector.fault == 'selection acknowledgement expired'
+    assert not rig.selector.selection_confirmed
+    assert not rig.selector.core.armed
+
+
+@pytest.mark.parametrize('delay', [249, 250, 576])
+def test_remote_selection_deadline(remote, delay):
+    rig, requests = remote
+    reply(requests[0][1])
+    rig.step()
+    rig.nav.start(*rig.now)
+    rig.clear = False
+    rig.advance(4)
+    assert rig.nav.state == 'ARMING'
+    assert not rig.nav.issued and not rig.nav.plan
+    assert [op for op, _ in requests] == ['status', 'select']
+    rig.step(delay - 200)
+    reply(requests[1][1], source='track', generation=1)
+    rig.step()
+    if delay < 250:
+        assert rig.nav.state == 'ARMING'
+        assert rig.selector.selection_confirmed
+        assert not rig.selector.core.armed
+    else:
+        assert rig.nav.state == 'FAULT'
+        assert rig.nav.reason == 'selection acknowledgement expired'
+        assert not rig.selector.selection_confirmed
+    assert not rig.nav.issued and not rig.selector.core.armed
+    assert [op for op, _ in requests] == ['status', 'select']
 
 
 @pytest.mark.parametrize('traffic', [True, False])

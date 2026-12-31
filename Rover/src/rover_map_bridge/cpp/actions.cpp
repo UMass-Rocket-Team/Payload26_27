@@ -98,6 +98,7 @@ class SnapshotSpin final : public nav2_behaviors::Spin {
   Result onRun(const std::shared_ptr<const SpinActionGoal> goal) override {
     if (!std::isfinite(goal->target_yaw)) return {Status::FAILED, SpinActionResult::UNKNOWN};
     started_ = Steady::now();
+    last_stamp_ = 0;
     return Spin::onRun(goal);
   }
 
@@ -136,7 +137,8 @@ class SnapshotSpin final : public nav2_behaviors::Spin {
       return stop(Status::FAILED, SpinActionResult::COLLISION_AHEAD);
     TwistStamped cmd;
     cmd.header.frame_id = robot_base_frame_;
-    cmd.header.stamp = clock_->now();
+    const auto stamp = clock_->now();
+    cmd.header.stamp = stamp;
     const auto speed = std::sqrt(2. * rotational_acc_lim_ * remaining);
     cmd.twist.angular.z = std::copysign(std::clamp(speed, min_rotational_vel_, max_rotational_vel_), cmd_yaw_);
     std::unique_lock lock(mutex_);
@@ -148,9 +150,17 @@ class SnapshotSpin final : public nav2_behaviors::Spin {
       lock.unlock();
       return stop(Status::FAILED, SpinActionResult::COLLISION_AHEAD);
     }
+    // A wall-timed behavior cycle may run again before /clock advances.
+    // Keep the original time and request zero until a new stamp is available.
+    if (stamp.nanoseconds() <= last_stamp_) {
+      lock.unlock();
+      if (stamp.nanoseconds() < last_stamp_) return stop(Status::FAILED, SpinActionResult::TF_ERROR);
+      return hold();
+    }
     auto candidate = checkedCommand(*map, pose, cmd);
     candidate.goal_id = action_server_->get_current_goal_id();
     output_->publish(candidate);
+    last_stamp_ = stamp.nanoseconds();
     return {Status::RUNNING, SpinActionResult::NONE};
   }
 
@@ -174,6 +184,7 @@ class SnapshotSpin final : public nav2_behaviors::Spin {
   std::mutex mutex_;
   Key latest_{};
   Steady::time_point received_, started_;
+  int64_t last_stamp_ = 0;
   bool rewound_ = false;
   Snapshot::ConstSharedPtr snapshot_;
   rclcpp::JumpHandler::SharedPtr jump_;
@@ -205,6 +216,15 @@ class SnapshotController final : public Pursuit {
       output_->publish(CheckedCommand{});
       throw nav2_core::NoValidControl("No current pose");
     }
+    // FollowPath can run twice before TF supplies a new pose. Preserve the
+    // acquisition stamp and withdraw motion until this goal has a newer pose.
+    // A map update alone cannot make the same acquisition new again.
+    const auto stamp = rclcpp::Time(pose.header.stamp).nanoseconds();
+    if (source && goal == last_goal_ && stamp <= last_stamp_) {
+      output_->publish(CheckedCommand{});
+      if (stamp < last_stamp_) throw nav2_core::NoValidControl("Regressing pose stamp");
+      return TwistStamped{};
+    }
     // Delivery can occur between the server's isCurrent check and this
     // callback. Inhibit the entire cycle until the new grid is installed.
     if (!map) {
@@ -231,6 +251,8 @@ class SnapshotController final : public Pursuit {
     candidate.goal_id = goal;
     candidate.command.header.frame_id = map->base_frame;
     output_->publish(candidate);
+    last_goal_ = goal;
+    last_stamp_ = stamp;
     return cmd;
   }
 
@@ -238,6 +260,8 @@ class SnapshotController final : public Pursuit {
   std::shared_ptr<SnapshotLayer> layer_;
   std::weak_ptr<GoalSource> source_;
   rclcpp::Publisher<CheckedCommand>::SharedPtr output_;
+  std::array<uint8_t, 16> last_goal_{};
+  int64_t last_stamp_ = 0;
 };
 }  // namespace rover_map_bridge
 

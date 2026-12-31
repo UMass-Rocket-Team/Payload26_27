@@ -13,7 +13,7 @@ install(PROGRAMS python/autonomous_ros.py DESTINATION lib/${PROJECT_NAME} RENAME
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   set(NAVIGATION_PYTHON_PATH "${CMAKE_CURRENT_BINARY_DIR}/ament_cmake_python/${PROJECT_NAME}")
-  foreach(name reference reference_ros route route_ros tracking authority authority_ros executive)
+  foreach(name reference reference_ros route route_ros tracking authority authority_ros executive spin_clock)
     ament_add_pytest_test(test_${name} "${ROVER_ROOT}/tests/navigation/test_${name}.py"
       APPEND_ENV PYTHONPATH=${NAVIGATION_PYTHON_PATH})
   endforeach()

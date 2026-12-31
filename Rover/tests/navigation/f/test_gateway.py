@@ -15,6 +15,7 @@ from geometry_msgs.msg import TwistStamped
 from rover_navigation.authority_ros import AuthorityClient
 from rover_navigation.reference_ros import stamp_ns
 from test_executive_ros import ClockRig, NAMESPACE, ROOT
+import test_actions
 from test_actions import ActionRig
 
 
@@ -196,6 +197,51 @@ class GatewayRig(GatewayEndpoints, ActionRig):
                 candidates=[dict(stamp=stamp_ns(c.command.header.stamp), goal=str(UUID(bytes=bytes(c.goal_id))))
                             for _, c in self.sink.candidates if c.command.header.stamp.sec]), indent=2))
             super().close()
+
+
+@pytest.mark.parametrize('source', ['track', 'spin'])
+def test_repeated_stamp(tmp_path, monkeypatch, source):
+    """Keep the action running across a brief pause in pose or clock updates."""
+    profile = test_actions.profile
+
+    def faster_controller(root):
+        tracking, reference, cnc, params, polygon = profile(root)
+        params[NAMESPACE + '/controller_server']['ros__parameters']['controller_frequency'] = 40.
+        params[NAMESPACE + '/behavior_server']['ros__parameters']['cycle_frequency'] = 40.
+        return tracking, reference, cnc, params, polygon
+
+    monkeypatch.setattr(test_actions, 'profile', faster_controller)
+    rig = GatewayRig(tmp_path)
+    try:
+        rig.prepare(source)
+        rig.stream()
+        previous = rig.selected[-1]['stamp']
+        start = len(rig.sink.candidates)
+        if source == 'track':
+            rig.publish_pose_tf = False
+            try:
+                rig.pump(.085)
+            finally:
+                rig.publish_pose_tf = True
+        else:
+            # Drain the observer without publishing another /clock tick.
+            until = time.monotonic() + .085
+            while time.monotonic() < until:
+                rig.executor.spin_once(timeout_sec=.005)
+        held = rig.sink.candidates[start:]
+        assert any(not any(msg.goal_id) for _, msg in held)
+        assert rig.call('status')['armed']
+        rig.stream()
+        assert rig.selected[-1]['stamp'] > previous
+        assert rig.call('status')['armed']
+        stamps = [stamp_ns(msg.command.header.stamp) for _, msg in rig.sink.candidates
+                  if bytes(msg.goal_id) == bytes(rig.handle.goal_id.uuid)]
+        assert all(a < b for a, b in zip(stamps, stamps[1:]))
+        rig.call('revoke')
+        rig.pump(.6)
+        assert rig.downstream[-1]['v'] == rig.downstream[-1]['w'] == 0.
+    finally:
+        rig.close()
 
 
 @pytest.mark.parametrize('failure', ['expiry', 'selector', 'takeover', 'spin'])

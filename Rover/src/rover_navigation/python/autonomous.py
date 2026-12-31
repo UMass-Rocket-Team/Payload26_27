@@ -67,7 +67,8 @@ class AutonomousSelector:
         self.fault = None
         self.feedback_history = {}
 
-    def _zero(self, ros, mono):
+    def hold(self, ros, mono):
+        """Request zero while retaining the current grant."""
         zero = Command(ros, self.core.config.body_frame, (0.,)*3, (0.,)*3)
         self.publish(mono, zero)
         self.moving = False
@@ -75,10 +76,17 @@ class AutonomousSelector:
     def stop(self, reason, ros, mono):
         self.core.revoke(reason, mono)
         self.grant = self.last_renewal = None
-        self._zero(ros, mono)
+        self.hold(ros, mono)
 
     def select(self, source, ros, mono):
         return self.core.select(source, self.core.generation, ros, mono)
+
+    def ready_for_start(self, ros, mono):
+        return True
+
+    @property
+    def selection_confirmed(self):
+        return True
 
     def terminal(self, goal, ros, mono):
         self.core.terminal(self.core.pending_action[0], str(goal), mono)
@@ -135,7 +143,7 @@ class AutonomousSelector:
     def withdraw(self, ros, mono):
         self.grant = None
         if self.moving:
-            self._zero(ros, mono)
+            self.hold(ros, mono)
 
     def arm(self, goal, ros, mono):
         self.tick(ros, mono)
@@ -166,7 +174,7 @@ class AutonomousSelector:
         self.grant = self.last_renewal = renewal
         return True
 
-    def receive(self, candidate, ros, mono, *, recheck=None):
+    def receive(self, candidate, ros, mono, *, recheck=None, receipt=None):
         self.tick(ros, mono)
         if not self.grant or candidate.binding != self.grant.binding:
             return False
@@ -195,7 +203,7 @@ class AutonomousSelector:
             self.tick(ros, mono)
             if not self.grant:
                 return False
-        if not self.core.receive(candidate.binding.source, command, ros, mono):
+        if not self.core.receive(candidate.binding.source, command, ros, mono, receipt=receipt):
             if not self.core.armed:
                 self.fail(self.core.reason, ros, mono)
             return False

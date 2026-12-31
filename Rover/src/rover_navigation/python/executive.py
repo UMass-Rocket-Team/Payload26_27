@@ -118,7 +118,8 @@ class Executive:
                     self.state = 'DISARMED'
             elif self.ready_since is None:
                 self.ready_since = sample.stamp_ns, sample.receipt_ns
-            elif self.state == 'DISARMED' and self.stable(sample):
+            elif (self.state == 'DISARMED' and self.stable(sample)
+                  and selector.ready_for_start(ros, mono)):
                 self.transition('READY', mono)
         elif self.state == 'SETTLE':
             self.settle(sample, ros, mono)
@@ -129,7 +130,7 @@ class Executive:
         elif self.state == 'ARMING':
             if selector.core.generation != self.generation:
                 self.fault('authority changed during handover', ros, mono)
-            elif selector.core.ready_to_arm(ros, mono):
+            elif selector.selection_confirmed and selector.core.ready_to_arm(ros, mono):
                 self.activate(ros, mono)
         elif self.state in ('TRACK', 'SPIN', 'TRACK_DETOUR', 'ALIGN_DETOUR'):
             self.supervise(ros, mono)
@@ -140,6 +141,8 @@ class Executive:
                 and sample.receipt_ns - self.ready_since[1] >= 500_000_000)
 
     def start(self, ros, mono):
+        if self.state == 'READY' and not self.selector.ready_for_start(ros, mono):
+            self.state = 'DISARMED'
         if self.state != 'READY':
             raise ReferenceError('explicit start requires stable readiness')
         self.tracker.begin(ros_ns=ros, monotonic_ns=mono)

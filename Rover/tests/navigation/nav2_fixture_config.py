@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+from dataclasses import replace
 
 import yaml
 
@@ -19,8 +20,10 @@ def module(path, name):
     return result
 
 
-def profile(root):
+def profile(root, *, controller_rate_hz=None):
     tracking = load_tracking_config(root / 'config/navigation/tracking.yaml')
+    if controller_rate_hz is not None:
+        tracking = replace(tracking, controller_rate_hz=controller_rate_hz)
     reference = ReferenceConfig(**yaml.safe_load((root / 'config/navigation/reference.yaml').read_text()))
     cnc = yaml.safe_load((root / 'config/rover_control/cnc.yaml').read_text())['command_gateway']['ros__parameters']
     perception = yaml.safe_load((root / 'config/perception/costmap.yaml').read_text())['local_costmap']['ros__parameters']

@@ -41,7 +41,7 @@ class DetourRig(ActionRig):
         self.last_stamp = 0
         self.last_receipt = 0
         self.settled = False
-        self.tracking, config, _, _, _ = profile(ROOT)
+        self.tracking, config, _, _, _ = profile(ROOT, **self.profile_options)
         self.session = ReferenceSession(config)
         super().__init__(folder, mirror_rate=self.tracking.controller_rate_hz)
         self.feedback_timer.cancel()
