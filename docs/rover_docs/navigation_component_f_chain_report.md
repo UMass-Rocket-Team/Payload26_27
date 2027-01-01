@@ -4,7 +4,7 @@ December 30, 2026. **The full disconnected gate is partial.** The
 executive now controls the independent selector through ROS. Renewal
 loss and obstacle cancellation passed. The feasible detour and nominal
 continuation failed the existing progress and action deadlines. D remains
-partial. The [saved checkpoint](navigation_component_f_fresh_agent_handoff.md)
+partial. The [wheel-only checkpoint](navigation_component_d_wheel_report.md)
 verification passed again, including all seven wheel hashes.
 
 ## Implementation

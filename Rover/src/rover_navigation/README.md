@@ -5,7 +5,11 @@ message adapters. Importing or building it starts nothing. Component A has no
 node, launcher, subscriber, publisher, velocity request, action client, TF
 broadcaster or mission service. Later components must integrate its contract.
 The approved staged design is in
-[navigation_mvp_handoff.md](../../../docs/rover_docs/navigation_mvp_handoff.md).
+[navigation plan](../../../docs/rover_docs/navigation_plan.md).
+The [map integration review](../../../docs/rover_docs/navigation_component_e0_report.md),
+[detour and rejoin review](../../../docs/rover_docs/navigation_component_e_report.md)
+and [executive repeatability report](../../../docs/rover_docs/navigation_component_f_repeatability_report.md)
+cover the later disconnected work.
 
 `python/reference.py` is ROS independent. `python/reference_ros.py` converts
 canonical `nav_msgs/Odometry`, matching `geometry_msgs/TransformStamped`, and
@@ -89,9 +93,6 @@ tests are `test_reference_ros.py`. Dependencies are already present in the curre
 container: `ament_cmake`, `ament_cmake_python`, Python/PyYAML, `nav_msgs`,
 `geometry_msgs`; testing adds `ament_cmake_pytest`, pytest and `rclpy`.
 
-Review Component A results and outstanding limits in
-[navigation_component_a_report.md](../../../docs/rover_docs/navigation_component_a_report.md).
-
 ## Component B route contract
 
 `route.py` generates pure mission-frame geometry. `route_config.py` loads
@@ -154,8 +155,6 @@ python3 tests/navigation/run_route_fixture.py \
 ```
 
 The pure generator/fixture needs only Python and PyYAML; it imports no ROS.
-See [navigation_component_b_report.md](../../../docs/rover_docs/navigation_component_b_report.md)
-for gate evidence and retained failures.
 
 ## Component C isolated tracking
 
@@ -237,9 +236,7 @@ in each artifact folder, including failures.
 Runtime dependencies now include `rclpy`, `action_msgs`, `nav2_msgs`,
 `nav2_controller`, `nav2_behaviors`, and RPP. Fixture dependencies include
 `ament_index_python`, lifecycle/clock/TF messages, Xacro and NumPy; all were
-already installed in the validation container. See
-[navigation_component_c_report.md](../../../docs/rover_docs/navigation_component_c_report.md).
-C's checkpoint stopped for lead review before D's command-authority/drivetrain integration.
+already installed in the validation container.
 
 ## Component D: opt-in command authority
 
@@ -334,5 +331,6 @@ Native model poses are recorded without ROS truth publication and read only
 after runtime cleanup. The offline scorer audits the model/body identity and
 keeps actual motion, estimated feedback, raw requests, gateway outputs and
 authority outcomes distinct. Reuse fresh directories and retain failed runs.
-See the [D report](../../../docs/rover_docs/navigation_component_d_report.md)
-for the failed physical gate and remaining limits. Stop for D review before E.
+The [sensor-integrated trials](../../../docs/rover_docs/navigation_component_d_feedback_report.md)
+and [wheel-only demo](../../../docs/rover_docs/navigation_component_d_wheel_report.md)
+record the separate results and remaining physical accuracy limits.

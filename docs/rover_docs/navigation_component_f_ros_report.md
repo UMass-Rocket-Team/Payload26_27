@@ -2,7 +2,7 @@
 
 December 29, 2026. The integration checkout started at `c65acd4`,
 which includes the E work and the [first F gate](navigation_component_f_report.md).
-The [checkpoint](navigation_component_f_fresh_agent_handoff.md) checks
+The [wheel-only checkpoint](navigation_component_d_wheel_report.md) checks
 passed again, including all seven wheel-stage hashes. D remains partial.
 
 ## Action identity and planning

@@ -1,7 +1,7 @@
 # Navigation F · Disconnected executive and selector
 
 December 29, 2026. **The first disconnected gate passed.** The
-[handoff](navigation_component_f_fresh_agent_handoff.md) checkpoint is still
+[E integration](navigation_component_e_report.md) checkpoint was
 at `9db2c29c1d52afddc827efe6adcd483a3326c3c9`. The saved E checks and all
 seven wheel-stage hashes passed again. D remains partial. The [wheel-only
 route](navigation_component_d_wheel_report.md) missed the 0.100 m objectives

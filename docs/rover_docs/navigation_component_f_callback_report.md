@@ -1,7 +1,7 @@
 # Navigation F · Gateway callback timing
 
 December 30, 2026. **D and F remain partial.** The disconnected
-[timing experiment](navigation_component_f_timing_handoff.md) reproduced
+[timing experiment](navigation_component_f_timing_report.md) reproduced
 the gateway output exactly on **1,961 ticks** across seven usable traces.
 The feasible run completed five actions and stalled on the third
 translation. The gateway repeatedly sampled a zero target between

@@ -140,8 +140,8 @@ transform above. Native body debug clouds remain disabled because their literal
 `body` frame is not the rover's canonical body frame. PCD saving stays disabled.
 No `map` frame, global correction, source fusion, automatic fallback or continuous
 mission policy is added. Physical calibration, mission validation and Pi
-performance remain separate gates. See the latest E checkpoint in
-`docs/rover_docs/localization_validation.md` for measured results and limitations.
+performance remain separate gates. See the [localization review](../../../docs/rover_docs/localization_component_g_report.md)
+for measured results and limitations.
 
 ## Independent wheel odometry (Component F)
 
@@ -158,9 +158,8 @@ publication/receiver comparison confirms a real startup publication stall
 (240 ms observed wheel gap), before movement or the IMU exit. The full strict
 test still fails and is retained; startup timing is explicitly deferred, not
 fixed or declared a pass. The timestamp patch remains experimental, normal
-bringup is unchanged, and IMU remains 100 Hz. Read the final closeout in
-`docs/rover_docs/localization_validation.md`. G and dependency adoption require
-separate approval; earlier PARTIAL checkpoints below remain historical evidence.
+bringup is unchanged, and IMU remains 100 Hz. The [Component G review](../../../docs/rover_docs/localization_component_g_report.md)
+records subsequent validation and unresolved mission acceptance.
 
 December 4 F verification was **PARTIAL**: measured-feedback conversion, motion,
 TF and independence during sensor/estimator exits passed in evaluated motion
@@ -171,9 +170,8 @@ consistent with skid-steer slip. The existing wheel covariance remains zero;
 it is not calibrated uncertainty.
 
 The opt-in probe is `Rover/tests/localization/verify_wheel_odometry.py`; it uses
-retained ignored headless/landmark fixtures. See the latest F checkpoint in
-`docs/rover_docs/localization_validation.md` for commands, complete outcomes,
-diagnostic-window exclusions and the gate before corrective changes or G.
+retained ignored headless/landmark fixtures. The [localization tests](../../tests/localization/README.md)
+document the validation workflow.
 
 The December 7 follow-up confirmed that the installed controller manager uses
 late ROS clock time in place of the current time supplied by Gazebo. A
@@ -240,7 +238,7 @@ enabled by the shared rover launch. The converter has its own `rover_localizatio
 package because it is a production C++ node; the C&C package stays unchanged. Imported
 sources and generated outputs remain ignored. The upstream root license and
 package metadata disagree (GPLv2 text versus BSD metadata); resolve this before
-distribution. See the B1 record in `docs/rover_docs/localization_validation.md`.
+distribution.
 
 ## Parameter composition
 
@@ -292,9 +290,8 @@ now accepted all 30,512 recorded native IMUs and 335 original ROS clouds, with
 showed a transient −0.445805° pitch excursion, ending at +0.000126°, while
 native/simulator orientation stayed level. This short controlled replay does
 not establish live delivery, correct use of each IMU during propagation or
-15-minute accuracy. D2 remains PARTIAL. See the latest validation and
-`docs/rover_docs/localization_acceleration_handoff.md` before adopting tuning or
-a permanent rate change. Correct stationary gravity and gyro readings alone
+15-minute accuracy. D2 remains PARTIAL. The [localization design](../../../docs/rover_docs/localization_design_notes.md)
+summarizes the operating limits. Correct stationary gravity and gyro readings alone
 do not validate dynamic acceleration input.
 
 The requested two-minute paired replay used the same recorded trajectory and

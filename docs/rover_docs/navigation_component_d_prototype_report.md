@@ -1,7 +1,7 @@
 # Component D — first-lane prototype, Gazebo
 
-December 28, 2026. This is a test of the [prototype plan](navigation_component_d_prototype.md).
-The starting point is [J](navigation_component_d_lane_repair_report.md#fifth-declared-lane-launch-j)
+December 28, 2026. This is a first-lane prototype test.
+The starting point is the fifth declared lane launch (J)
 with the archived R/v4 estimator, distributed drive, 2.4 m first translation,
 seed 42 and the four original loopback UDP profiles. No turns, other
 route segments or production adoption. Further LiDAR model work is deferred.
@@ -27,10 +27,7 @@ The [final overlay and qualification](../../Rover/artifacts/navigation/d-prototy
 used the named lifecycle probe, 0.65× test-world pacing, priority clock
 dispatch, the two-tick selector and the 15 mm/s final settling option.
 The four profiles and R/v4 binary were unchanged. Earlier comparisons
-cover the [clock](navigation_component_d_clock_profile_report.md),
-[IMU](navigation_component_d_imu_profile_phase1_report.md),
-[LiDAR](navigation_component_d_phase2_lidar_report.md) and
-[estimator](navigation_component_d_phase2_estimator_report.md).
+covered clock delivery, IMU, LiDAR and estimator intake.
 Bridge changes alone previously left estimator intake failures. The present
 result is scoped to the combined profile and paced simulator. The two runs
 cannot attribute reliability to one change or rule out another clock race.

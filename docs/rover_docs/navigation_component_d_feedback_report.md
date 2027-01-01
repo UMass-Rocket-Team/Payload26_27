@@ -1,7 +1,5 @@
 # Navigation D — feedback delivery and repeated lane
 
-[Start here in a fresh session](navigation_component_d_fresh_agent_handoff.md) for the current decision, workspace and read-only checks.
-
 The separate [wheel-only Gazebo demo](navigation_component_d_wheel_report.md)
 completed the three-lane action sequence on December 29. It missed the
 physical accuracy targets. The results below cover sensor integration only.
@@ -10,8 +8,7 @@ physical accuracy targets. The results below cover sensor integration only.
 passed isolated tests and Nav2 loading. None of five disarmed batches
 qualified for a drive. The last drive remains the earlier controller's
 [progress fault](#fresh-qualification-with-matched-pose-timing).
-See the [current handoff](navigation_component_d_fresh_agent_handoff.md)
-before any further qualification or motion.
+See the [navigation plan](navigation_plan.md) for the integration criteria.
 
 December 28, 2026. This follows the [previous confirmation fault](navigation_component_d_prototype_report.md).
 All trials use Gazebo, the R/v4 estimator and the four previously tested

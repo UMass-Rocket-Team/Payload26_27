@@ -5,7 +5,7 @@ December 30, 2026. This extends the [disconnected ROS gate](navigation_component
 139.89 s. The separate navigation regression passed 316 tests.
 The Jazzy container was returned to stopped.
 The checkout started at `c65acd4`. The saved E results and all seven
-wheel-stage hashes passed the [handoff verification](navigation_component_f_fresh_agent_handoff.md).
+wheel-stage hashes passed verification against the [wheel-only checkpoint](navigation_component_d_wheel_report.md).
 D remains partial. The wheel-only route still missed its physical accuracy
 objectives with 1.204 m endpoint error and 1.040 m p95 cross-track error.
 

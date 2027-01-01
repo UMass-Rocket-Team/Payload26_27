@@ -1,6 +1,6 @@
 # Navigation F · Five disconnected cold starts
 
-December 31, 2026 · [Repeatability handoff](navigation_component_f_repeatability_handoff.md)
+December 31, 2026 · [Disconnected chain](navigation_component_f_chain_report.md)
 
 The 40 Hz test profile passed all five continuations with the real 20 Hz C++ gateway. It merits review for disconnected use. D and integrated F remain partial. The fixture integrates limited gateway output into synthetic pose. Physical clearance, braking and sensor-integrated localization require separate evidence.
 
@@ -22,15 +22,32 @@ The seventh action records the stopped position before the final alignment. Rejo
 
 ## Reproduction
 
-The series used the handoff's untraced continuation fixture and reference overlays at `0d0d47a244ebfe5ccb19cdc5cb12b8d8fe70160f` with the saved uncommitted timing fixes. Perception ran at 10 Hz, controller, Spin, local costmap updates and the tracking mirror at 40 Hz, and the gateway at 20 Hz. The earlier reference run is outside the denominator.
+The series used the untraced continuation fixture and reference overlays at `0d0d47a244ebfe5ccb19cdc5cb12b8d8fe70160f` with the saved uncommitted timing fixes. Perception ran at 10 Hz, controller, Spin, local costmap updates and the tracking mirror at 40 Hz, and the gateway at 20 Hz. The earlier reference run is outside the denominator.
 
-Evidence is under `Rover/artifacts/navigation/f-repeat-2JbGWhGV`. Each `runN/test_chain_continuation_0` contains the action, authority, feedback, health and process records. The sibling `runN.log` and `runN.exit` files identify the pytest result. The handoff audit checked the saved data after each attempt.
+Evidence is under `Rover/artifacts/navigation/f-repeat-2JbGWhGV`. Each `runN/test_chain_continuation_0` contains the action, authority, feedback, health and process records. The sibling `runN.log` and `runN.exit` files identify the pytest result. The audit checked the saved data after each attempt.
+
+The original five runs used `$select/test_untraced.py::test_chain[continuation]`
+with `F_TEST_RATE=40` and `F_TEST_MIRROR=40`. Each ran in a new pytest process
+with its own output directory. The archived overlays and planner binding
+were loaded in this order from `Rover/` in the Jazzy container.
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source install/local_setup.bash
+base=artifacts/navigation/post-d-XJ12Z5bR
+stamp=artifacts/navigation/f-stamp-hqGgAsr7
+select=artifacts/navigation/f-select-8ERXH49x
+source "$base/install/local_setup.bash"
+source "$stamp/both/install/local_setup.bash"
+source "$select/v2/install/local_setup.bash"
+export PYTHONPATH="$base/build/rover_perception:$PWD/tests/navigation/f:$PYTHONPATH"
+```
 
 The container returned to its stopped state. Both saved manifests, the three reference checks and `git diff --check` passed again. The review decision is whether to adopt 40 Hz for disconnected testing.
 
 ## Direct fixture check
 
-The [chain test](../../Rover/tests/navigation/f/test_chain.py) now accepts `F_TEST_RATE=40` for the controller, Spin and local costmap mirror. With the variable unset, the test reads the configured 20 Hz rate. The opt-in uses the original build and needs no wrapper. With the handoff's reference overlays and Python path loaded from `Rover/`, run the three cases in fresh processes.
+The [chain test](../../Rover/tests/navigation/f/test_chain.py) now accepts `F_TEST_RATE=40` for the controller, Spin and local costmap mirror. With the variable unset, the test reads the configured 20 Hz rate. The opt-in uses the original build and needs no wrapper. With the reference overlays and Python path loaded as above, run the three cases in fresh processes.
 
 ```bash
 export ROS_DOMAIN_ID=217 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST

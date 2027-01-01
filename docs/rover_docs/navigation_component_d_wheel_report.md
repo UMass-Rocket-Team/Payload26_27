@@ -1,6 +1,6 @@
 # Navigation D — wheel-only Gazebo demo
 
-[Scope](navigation_component_d_wheel_demo.md) · [Sensor-integrated results](navigation_component_d_feedback_report.md)
+[Fixture scope](#feedback-and-stopping) · [Sensor-integrated results](navigation_component_d_feedback_report.md)
 
 **Functional pass, accuracy miss.** One complete obstacle-free route passed
 after fresh qualification and two successful lane runs. The physical

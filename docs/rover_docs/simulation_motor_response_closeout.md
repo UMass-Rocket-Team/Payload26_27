@@ -12,9 +12,8 @@ no threshold or scored recording is rewritten. No default is adopted. The
 response remains opt-in and uncalibrated. The separate dense-profile failure
 is outside this acceptance, as are hardware and autonomous-navigation readiness.
 
-The user's "do all" authorized the remaining capture, lag, localization, full
-route and documentation work after the [first checkpoint](simulation_motor_response_report.md).
-Those checks are completed, with the failures below retained. Passing input
+The capture, lag, localization and full-route checks are complete.
+The results below include the failures. Passing input
 tests does not establish stable localization or hardware readiness.
 
 ## Implementation and unchanged contracts

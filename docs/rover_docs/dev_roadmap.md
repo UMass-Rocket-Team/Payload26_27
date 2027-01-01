@@ -332,10 +332,11 @@ Possible lightweight baseline: local LiDAR-inertial odometry and **bounded local
 
 Phases are **logical**, not strict staffing assignments or promises about schedule. Hardware/telemetry work may run in parallel, but is not necessary for initial simulated movement.
 
-The December 16 terrain-perception scope, complete design handoff, component
-review gates and current implementation record are maintained in
-[terrain_perception_handoff.md](terrain_perception_handoff.md). That milestone
-covers perception and a local costmap; autonomous navigation remains separate.
+The [terrain perception design](terrain_perception.md) covers obstacle
+classification and the local costmap. The [navigation plan](navigation_plan.md)
+describes route execution, authority and detours. The
+[localization design](localization_design_notes.md) describes the pose source
+shared by both subsystems.
 
 ### Suggested first work allocation (3–4 developers)
 
@@ -395,7 +396,7 @@ Open questions:
 
 These original research notes remain unchanged below, including preliminary alternatives and questions that may not reflect the current MVP scope.
 
-### SLAM.md
+### SLAM
 
 Simultaneous Localization and Mapping
 
@@ -433,7 +434,7 @@ Simultaneous Localization and Mapping
 
 ---
 
-### Rover Software Mental Model.md
+### Rover software mental model
 
 ### Architecture Diagram
 ![[Pasted image 20261015190945.png]]
@@ -470,7 +471,7 @@ Simultaneous Localization and Mapping
 
 ---
 
-### Odometry Packages.md
+### Odometry packages
 
 ### robot_localization
 - Fuse IMU, wheel odometry, GPS, and other pose/velocity estimates
@@ -484,8 +485,7 @@ Simultaneous Localization and Mapping
 - standardize how ros comms with actuators
 - allow high level nav sw to control rover without motor-controller specifics
 - Integration with simulation using `gz_ros2_control`
-- Not real-time gauranteed, can determine if its strictly necessary
-- 
+- Real-time behavior is not guaranteed. Determine whether the rover requires it.
 
 ### Point lio
 - Estimate motion using 3D LiDAR + IMU
@@ -511,12 +511,11 @@ Simultaneous Localization and Mapping
 ## tf2
 - Manage coordinate transformations between sensors and robot frames
 - relationships between coordinate frames
-- auto computes transformations across frame chains
-- 
+- Automatically computes transformations across frame chains.
 
 ### rosbag2
 - Record sensor data for offline processing
-- Record raw LiDAR, IMU, wheel encoder data, odometry, and necessary transforms, then replay them 
+- Record raw LiDAR, IMU, wheel encoder data, odometry, and necessary transforms, then replay them.
 - Allows you to record actual rover sensor data and replay it later
 - records ros topics
 - Enables reproducible debugging and comparative algorithm testing.
@@ -557,7 +556,7 @@ Simultaneous Localization and Mapping
 
 ---
 
-### Lidar and obstacle detection.md
+### LiDAR and obstacle detection
 
 The same LiDAR measurements can support both localization and obstacle detection.
 - kalman filtering and outlier detection
@@ -569,7 +568,7 @@ The same LiDAR measurements can support both localization and obstacle detection
 
 ---
 
-### Gazebo.md
+### Gazebo
 
 ### The software
 1. ROS2 - robot sw infrastructure
@@ -587,7 +586,7 @@ Using Ubuntu 24.04 LTS through UTM on my mac
 
 ---
 
-### Computational Requirements.md
+### Computational requirements
 
 ## Computational Load Parameters
 1. Sensor acquisition

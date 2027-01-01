@@ -11,8 +11,8 @@ The software lead identified the supplied design-team body dimensions and
 approximate track contact length as the latest available. The lead approved
 retaining the existing provisional roller diameter, track width, side gaps and
 10 mm chassis clearance, lowering the tracks relative to the taller body, and
-representing contact length by the front/rear roller-center span. See the full
-[terrain perception handoff and implementation record](terrain_perception_handoff.md).
+representing contact length by the front/rear roller-center span. The
+[perception design](terrain_perception.md) uses this geometry for the support plane and footprint.
 
 | Quantity | Current simulation value |
 | --- | --- |
@@ -86,9 +86,7 @@ rollers together through the existing side controller. It remains **off by
 default and failed the navigation pivot endpoint gate**; it is not an accepted
 body-center-turn remedy. Use the simulation/localization launch so the matching
 controller lists are derived automatically. Combining it with the front-only
-motor-response plugin is rejected. See the
-[experiment report](navigation_component_d_symmetric_drive_report.md) for the
-measured failure, unchanged frame/geometry contracts and reproduction commands.
+motor-response plugin is rejected.
 
 A separate `experimental_distributed_drive:=true` profile derives six commanded
 contact rollers per side from the expanded baseline model. It redistributes
@@ -101,7 +99,8 @@ This profile passed isolated left/right navigation pivots on December 23
 It remains off by default and is mutually exclusive with symmetric drive;
 motor-response combinations are rejected. Use the simulation/localization
 launch argument: direct Xacro expansion still produces the baseline model.
-See the [distributed-contact report](navigation_component_d_distributed_drive_report.md).
+The [wheel-only route](navigation_component_d_wheel_report.md) records the later
+distributed-drive experiment and its accuracy limits.
 
 In the ROS Jazzy development container, from the repository root:
 
@@ -196,6 +195,4 @@ early C&C GUI shutdown required SIGKILL. This matches the previously accepted
 intermittent startup-shutdown symptom; one isolated old-source diagnostic passed,
 which does not resolve intermittency or establish geometry causality. Startup
 IMU/wheel timing gaps remain recorded. This is not an all-green GUI, hardware,
-mission or localization-accuracy acceptance. See the full
-[perception implementation record](terrain_perception_handoff.md) for commands,
-measurements, retained failure logs, limitations and the revised Component A plan.
+mission or localization-accuracy acceptance.

@@ -272,6 +272,5 @@ velocities stop near 0.5 simulation seconds after the last gateway output.
 Resume or stop the launch afterward. Do these only in simulation. Restart the
 launch twice and check there are no duplicate nodes or unexpected startup motion.
 
-See [validation report](../../../docs/rover_docs/cnc_validation.md) for observed
-results and remaining checks. The current tracked roller approximation and
-unchanged model limitations still apply.
+See the [tracked model](../../../docs/rover_docs/tracked_model.md) for simulation
+geometry and limitations.

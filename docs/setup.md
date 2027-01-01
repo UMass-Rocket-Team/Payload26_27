@@ -52,6 +52,20 @@ Gazebo should show colored shapes. Try moving the camera and using Play/Pause.
 RViz should show a grid; a missing `map` frame warning is expected before rover
 nodes are running.
 
-Next: [view the rover in Gazebo with one command](rover_docs/devcontainer_quickstart.md#view-the-rover-in-gazebo),
-or browse [everyday commands](rover_docs/devcontainer_quickstart.md).
-For problems: [configuration and troubleshooting](rover_docs/development_setup.md).
+## 4. View the rover in Gazebo
+
+Close any earlier Gazebo and robot-state-publisher processes, then run
+this command inside the container.
+
+```bash
+bash /workspaces/Payload26_27/Rover/scripts/start_rover.sh
+```
+
+Select `tracked_rover` in the Entity Tree and use **Move To** to focus the
+camera. Physics starts automatically. Press **Ctrl+C** in the startup
+terminal to stop the processes and run the command again for a fresh world.
+Controller activation and driving use the separate
+[command and control launch](../Rover/src/rover_control/README.md).
+
+LiDAR simulation requires `ros-jazzy-ros-gz-bridge` 1.0.25 or newer. Use
+**Dev Containers: Rebuild Container** to update an older environment.

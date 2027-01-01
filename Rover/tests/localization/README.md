@@ -64,8 +64,8 @@ scenario is used and original runtime results remain intact. The separate
 20 ms interpolation bound is configurable with `--max-interpolation-gap-ms`;
 `--timeout` sets a monotonic wall deadline and `--truth-hz` configures test truth.
 
-See the current checkpoint in
-[localization_validation.md](../../../docs/rover_docs/localization_validation.md).
+See the [localization review](../../../docs/rover_docs/localization_component_g_report.md)
+for results and remaining limits.
 `verify_wheel_odometry.py` remains the separate historical F reference.
 
 ## G3 long baseline and scoring

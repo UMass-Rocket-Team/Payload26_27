@@ -27,7 +27,7 @@ This opens a flat world and spawns the current rover model. Close earlier manual
 Gazebo sessions first. Press **Ctrl+C** to stop everything it started, then rerun
 the same command to start fresh. No build or command arguments are needed.
 
-See [simulation startup instructions](docs/rover_docs/devcontainer_quickstart.md#view-the-rover-in-gazebo)
+See [simulation startup instructions](docs/setup.md#4-view-the-rover-in-gazebo)
 for camera controls and startup behavior, and [the model guide](docs/rover_docs/tracked_model.md)
 for dimensions and simulation limits. Driving is a separate step.
 
@@ -49,6 +49,13 @@ See [localization startup and limitations](Rover/config/localization/README.md).
 Localization publishes full 3D `/odom` and owns `odom -> base_link`; independent
 wheel odometry remains available. Final accuracy acceptance is pending, and the
 default flat world has limited translation observability.
+
+## Architecture and plans
+
+- [Software roadmap](docs/rover_docs/dev_roadmap.md) and [tracked rover model](docs/rover_docs/tracked_model.md)
+- [Localization and odometry](docs/rover_docs/localization_design_notes.md)
+- [Terrain perception and local mapping](docs/rover_docs/terrain_perception.md)
+- [Navigation plan](docs/rover_docs/navigation_plan.md) and [current disconnected checks](docs/rover_docs/navigation_component_f_repeatability_report.md)
 
 ## Building
 
@@ -73,7 +80,7 @@ Run `colcon build` from `Rover/` (the container opens the whole repository). Ctr
 | `Rover/tests/` | Tests grouped by component |
 | `Rover/models/`, `Rover/worlds/` | Robot geometry and Gazebo environments |
 | `Rover/src/external/` | Third-party packages from `rover.repos` (not committed) |
-| `docs/` | Setup, everyday commands, troubleshooting, and validation |
+| `docs/` | Setup, architecture, plans and validation results |
 | `Rover/rover.repos` | List of external repositories to clone into `src/external/` |
 
 Each package under `Rover/src/` has one owning workstream. The owner is listed in the package's own
