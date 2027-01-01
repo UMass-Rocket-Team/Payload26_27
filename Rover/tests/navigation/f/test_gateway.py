@@ -67,6 +67,11 @@ class GatewayEndpoints:
                 proc.send_signal(signal.SIGINT)
                 proc.wait(timeout=5)
             log.close()
+        exits = {name: proc.returncode for name, (proc, _) in self.children_f.items()}
+        expected = {name: 0 for name in exits}
+        if getattr(self, 'killed', None) is not None:
+            expected['autonomous_selector'] = -signal.SIGKILL
+        assert exits == expected, f'Unexpected gateway child exits {exits}, expected {expected}'
 
 
 class GatewayRig(GatewayEndpoints, ActionRig):
@@ -190,13 +195,15 @@ class GatewayRig(GatewayEndpoints, ActionRig):
                 self.handle.cancel_goal_async()
                 self.until(self.result.done, 3)
         finally:
-            self.stop_gateway()
-            (self.folder / 'gateway.json').write_text(json.dumps(dict(
-                selected=self.selected, downstream=self.downstream, controls=self.controls,
-                activation=self.activation, last_issued=self.last_issued, killed=self.killed,
-                candidates=[dict(stamp=stamp_ns(c.command.header.stamp), goal=str(UUID(bytes=bytes(c.goal_id))))
-                            for _, c in self.sink.candidates if c.command.header.stamp.sec]), indent=2))
-            super().close()
+            try:
+                self.stop_gateway()
+            finally:
+                (self.folder / 'gateway.json').write_text(json.dumps(dict(
+                    selected=self.selected, downstream=self.downstream, controls=self.controls,
+                    activation=self.activation, last_issued=self.last_issued, killed=self.killed,
+                    candidates=[dict(stamp=stamp_ns(c.command.header.stamp), goal=str(UUID(bytes=bytes(c.goal_id))))
+                                for _, c in self.sink.candidates if c.command.header.stamp.sec]), indent=2))
+                super().close()
 
 
 @pytest.mark.parametrize('source', ['track', 'spin'])
@@ -244,6 +251,19 @@ def test_repeated_stamp(tmp_path, monkeypatch, source):
         rig.close()
 
 
+def assert_takeover_stop(samples, request_stamp, candidates):
+    # The topic and service have independent delivery queues. A queued command
+    # can share the request's ROS tick, but must precede the takeover zero.
+    stopped = False
+    for sample in samples:
+        if sample['v'] or sample['w']:
+            assert not stopped and sample['stamp'] <= request_stamp, sample
+            assert (sample['stamp'], sample['v'], sample['w']) in candidates, sample
+        elif sample['stamp'] >= request_stamp:
+            stopped = True
+    assert stopped, 'missing selector zero at or after manual selection'
+
+
 @pytest.mark.parametrize('failure', ['expiry', 'selector', 'takeover', 'spin'])
 def test_gateway(tmp_path, failure):
     rig = GatewayRig(tmp_path)
@@ -283,13 +303,18 @@ def test_gateway(tmp_path, failure):
             rig.pump(.5)
         else:
             old_generation = rig.generation
+            first_sample = len(rig.selected)
             status = rig.call('select', source='manual')
+            request_stamp = rig.controls[-1]['fields']['stamp_ns']
             assert not status['armed'] and status['source'] == 'manual'
             rig.pump(.4)
             assert not rig.authorize('renew')
             assert not rig.call('status')['armed']
             assert status['generation'] > old_generation
-            assert not any(x['v'] or x['w'] for x in rig.selected if x['ns'] > rig.controls[-3]['ns'])
+            candidates = {(stamp_ns(msg.command.header.stamp), msg.command.twist.linear.x,
+                           msg.command.twist.angular.z) for _, msg in rig.sink.candidates
+                          if bytes(msg.goal_id) == bytes(rig.handle.goal_id.uuid)}
+            assert_takeover_stop(rig.selected[first_sample:], request_stamp, candidates)
             rig.call('arm', expected=False)
             rig.handle.cancel_goal_async()
             rig.until(rig.result.done, 3)

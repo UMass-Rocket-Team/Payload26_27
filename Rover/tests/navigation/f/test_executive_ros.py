@@ -270,6 +270,17 @@ class ExecutiveRig(DetourRig):
                     self.plan_route()
                 if len(self.nav.issued) > self.dispatched:
                     self.dispatch()
+        elif not self.paused and self.nav.state in ('DISARMED', 'READY'):
+            # The mirror can lag the next grid by a tick. Keep checking
+            # feedback without advancing readiness on an unmatched grid.
+            ros, mono = self.now_pair()
+            snapshot = self.selector.snapshot
+            sample = self.selector.core.feedback
+            if not snapshot or not snapshot.current(ros, mono) or not sample or not self.matched():
+                self.nav.step(ros, mono, servers_ready=False)
+            elif sample != self.nav.last_sample:
+                self.nav.last_sample = sample
+                self.nav.tracker.observe(sample, ros_ns=ros, monotonic_ns=mono)
         if not self.paused:
             self.progress_actions()
         self.integrate()
